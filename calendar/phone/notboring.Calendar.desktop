@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Calendar
+Name[ru]=Календарь
+Exec=notboring-calendar
+Icon=notboring.Calendar
+Categories=Office;Calendar;
+StartupWMClass=notboring.Calendar

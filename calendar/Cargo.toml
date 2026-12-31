@@ -1,0 +1,36 @@
+[package]
+name = "calendar"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "notboring-calendar"
+path = "src/main.rs"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[dependencies]
+# Denial's GPUI fork, at the commit Denial 0.7.15 builds its Settings with.
+gpui = { git = "https://github.com/denialwm/gpui", rev = "cf418255c608d73013e38f0253680156c48b0ff9" }
+
+jiff = "1"
+unicode-segmentation = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { git = "https://github.com/denialwm/gpui", rev = "cf418255c608d73013e38f0253680156c48b0ff9", features = ["wayland"] }
+
+# Shaders are compiled when the app starts, so Xcode's Metal Toolchain is not needed.
+[target.'cfg(target_os = "macos")'.dependencies]
+gpui_platform = { git = "https://github.com/denialwm/gpui", rev = "cf418255c608d73013e38f0253680156c48b0ff9", features = ["font-kit", "runtime_shaders"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui = { git = "https://github.com/denialwm/gpui", rev = "cf418255c608d73013e38f0253680156c48b0ff9", features = ["test-support"] }
+gpui_platform = { git = "https://github.com/denialwm/gpui", rev = "cf418255c608d73013e38f0253680156c48b0ff9", features = ["test-support"] }
+
+# Windows on macOS belong to the main thread, which cargo's own harness does not give.
+[[test]]
+name = "screens"
+harness = false
