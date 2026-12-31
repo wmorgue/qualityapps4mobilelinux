@@ -24,6 +24,21 @@ pub const DANGER: u32 = 0xFF6F61;
 pub const VIOLET: u32 = 0x7A6CF5;
 pub const BLUE: u32 = 0x4F9DF7;
 pub const ORANGE: u32 = 0xF78C54;
+pub const GREEN: u32 = 0x4FC38A;
+pub const PINK: u32 = 0xEC6EAD;
+pub const YELLOW: u32 = 0xE6C04B;
+/// What a calendar can be given.
+pub const PALETTE: [u32; 6] = [BLUE, ORANGE, VIOLET, GREEN, PINK, YELLOW];
+
+/// The colour written as `#123456`, with or without the `#`.
+pub fn read_hex(text: &str) -> Option<u32> {
+    let text = text.trim();
+    let digits = text.strip_prefix('#').unwrap_or(text);
+    let valid = digits.len() == 6 && digits.bytes().all(|b| b.is_ascii_hexdigit());
+    valid
+        .then(|| u32::from_str_radix(digits, 16).ok())
+        .flatten()
+}
 
 pub fn c(color: u32) -> Hsla {
     rgb(color).into()
@@ -99,13 +114,32 @@ mod tests {
     }
 
     #[test]
+    fn only_real_colours_are_read() {
+        for (text, color) in [
+            ("#123456", Some(0x123456)),
+            ("abCDef", Some(0xABCDEF)),
+            (" #000000 ", Some(0)),
+            ("", None),
+            ("#", None),
+            ("#12345", None),
+            ("#1234567", None),
+            ("##12345", None),
+            ("#12345G", None),
+            ("+12345", None),
+            ("#абв", None),
+        ] {
+            assert_eq!(read_hex(text), color, "{text:?}");
+        }
+    }
+
+    #[test]
     fn everything_reads_on_black() {
         for behind in [BASE, WELL, SHEET, RAISED] {
             for text in [INK, SOFT, DANGER] {
                 let found = contrast(behind, text);
                 assert!(found >= 4.5, "{text:06X} on {behind:06X}: {found}");
             }
-            for mark in [VIOLET, BLUE, ORANGE] {
+            for mark in PALETTE {
                 assert!(contrast(behind, mark) >= 3.);
             }
         }

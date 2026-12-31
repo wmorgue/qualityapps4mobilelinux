@@ -3,12 +3,13 @@
 
 use gpui::{AnyElement, Context, Div, div, prelude::*, px};
 
+use super::Sheet;
 use crate::app::Calendar;
-use crate::dates::*;
-use crate::look::*;
-use crate::motion::PITCH;
-use crate::parts::{DayPill, MonthCell};
-use crate::sheet::Sheet;
+use crate::app::motion::PITCH;
+use crate::components::buttons::press;
+use crate::components::dates::{DayPill, MonthCell};
+use crate::components::look::*;
+use crate::data::dates::*;
 
 const PILL: f32 = 52.;
 const SIDE: f32 = 14.;
@@ -43,7 +44,7 @@ impl Calendar {
                 today: n == self.today(),
                 dots: self.colors(n),
             };
-            Self::press(("strip", n as u64))
+            press(("strip", n as u64))
                 .absolute()
                 .top(px(12.))
                 .left(px(width / 2. + from_middle * PITCH - PILL / 2.))
@@ -86,7 +87,7 @@ impl Calendar {
             .items_center()
             .justify_between()
             .child(
-                Self::press("year")
+                press("year")
                     .py(px(10.))
                     .text_size(px(20.))
                     .font_weight(MEDIUM)
@@ -97,12 +98,12 @@ impl Calendar {
                     })),
             )
             .child(
-                Self::press("calendars")
+                press("settings")
                     .p(px(10.))
                     .text_size(px(14.))
                     .text_color(c(SOFT))
-                    .child(words.pick("Календари", "Calendars"))
-                    .on_click(cx.listener(|this, _, _, cx| this.open_sheet(Sheet::Calendars, cx))),
+                    .child(words.pick("Настройки", "Settings"))
+                    .on_click(cx.listener(|this, _, _, cx| this.open_sheet(Sheet::Settings, cx))),
             );
         div()
             .absolute()
@@ -137,7 +138,7 @@ impl Calendar {
                     weekend: weekday(from_number(n)) > 4,
                     dots: self.colors(n),
                 };
-                Self::press(("day", n as u64))
+                press(("day", n as u64))
                     .flex_1()
                     .child(date)
                     .on_click(cx.listener(move |this, _, _, cx| this.go_to(n, cx)))
@@ -164,7 +165,7 @@ impl Calendar {
                 let month = year * 12 + row * 3 + i;
                 let chosen = month == month_number(from_number(self.day));
                 let current = month == month_number(self.now.date());
-                Self::press(("month", month as u64))
+                press(("month", month as u64))
                     .flex_1()
                     .h(px(48.))
                     .flex()

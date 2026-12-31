@@ -1,7 +1,10 @@
 use calendar::app::Calendar;
-use calendar::store::{self, Store};
+use calendar::data::store::{self, Store};
+use calendar::device::denial::Denial;
+use calendar::device::icon;
+use calendar::device::prefs::{self, Prefs};
 use calendar::words::Words;
-use calendar::{Assets, first_calendars, set_up};
+use calendar::{Assets, NAME, first_calendars, set_up};
 use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use jiff::tz::TimeZone;
 
@@ -10,7 +13,12 @@ const ID: &str = "notboring.Calendar";
 const WIDTH: f32 = 412.;
 
 fn main() {
-    let words = Words::from_system();
+    // What the timer on the phone calls after midnight.
+    if std::env::args().nth(1).as_deref() == Some("--icon") {
+        return icon::show_day(store::now().day());
+    }
+    let prefs = Prefs::load(&prefs::default_file());
+    let words = Words::new(&prefs, &Denial::read());
     let root = store::default_root();
     let store = match Store::open(root.clone(), TimeZone::system(), &first_calendars(words)) {
         Ok(store) => store,
@@ -27,14 +35,14 @@ fn main() {
             let options = WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 titlebar: Some(TitlebarOptions {
-                    title: Some(words.pick("Календарь", "Calendar").into()),
+                    title: Some(NAME.into()),
                     ..Default::default()
                 }),
                 app_id: Some(ID.into()),
                 ..Default::default()
             };
             let window = cx.open_window(options, move |window, cx| {
-                cx.new(|cx| Calendar::new(store, words, None, window, cx))
+                cx.new(|cx| Calendar::new(store, prefs, None, window, cx))
             });
             cx.spawn(async move |_| {
                 if let Err(error) = window.await {

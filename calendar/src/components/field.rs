@@ -1,16 +1,20 @@
 //! A line of text to type in, after GPUI's own `input` example (Apache-2.0).
 
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, ElementInputHandler, Entity,
     EntityInputHandler, FocusHandle, Focusable, KeyBinding, MouseButton, MouseDownEvent, Pixels,
-    Point, ShapedLine, SharedString, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window,
-    actions, canvas, div, fill, point, prelude::*, px, size,
+    Point, ShapedLine, SharedString, Subscription, Task, TextAlign, TextRun, UTF16Selection,
+    UnderlineStyle, Window, actions, canvas, div, fill, point, prelude::*, px, size,
 };
 use unicode_segmentation::UnicodeSegmentation;
 
-use crate::look::*;
+use super::look::*;
+
+/// The cursor is there this long, and then as long it is not.
+const BLINK: Duration = Duration::from_millis(530);
 
 actions!(
     field,
@@ -52,6 +56,13 @@ pub struct Field {
     marked: Option<Range<usize>>,
     line: Option<ShapedLine>,
     bounds: Option<Bounds<Pixels>>,
+    /// It was tapped, so the on-screen keyboard may come. A field that is
+    /// only focused shows its cursor and waits.
+    pub typing: bool,
+    /// The cursor shows in this half of its blink.
+    pub lit: bool,
+    blink: Task<()>,
+    _watch: [Subscription; 2],
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -73,9 +84,23 @@ pub fn bind_keys(cx: &mut App) {
 }
 
 impl Field {
-    pub fn new(text: &str, placeholder: &str, font_size: f32, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        text: &str,
+        placeholder: &str,
+        font_size: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let focus = cx.focus_handle();
+        let watch = [
+            cx.on_focus(&focus, window, |field, _, cx| field.wake(cx)),
+            cx.on_blur(&focus, window, |field, _, cx| {
+                (field.typing, field.blink) = (false, Task::ready(()));
+                cx.notify();
+            }),
+        ];
         Field {
-            focus: cx.focus_handle(),
+            focus,
             text: text.replace('\n', " ").into(),
             placeholder: placeholder.to_string().into(),
             font_size,
@@ -84,7 +109,43 @@ impl Field {
             marked: None,
             line: None,
             bounds: None,
+            typing: false,
+            lit: true,
+            blink: Task::ready(()),
+            _watch: watch,
         }
+    }
+
+    /// As a tap into it does: the cursor and the keyboard come.
+    pub fn start_typing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.typing = true;
+        self.wake(cx);
+        window.request_virtual_keyboard();
+    }
+
+    /// Needs no keyboard until it is tapped again.
+    pub fn rest(&mut self, cx: &mut Context<Self>) {
+        self.typing = false;
+        cx.notify();
+    }
+
+    /// Shows the cursor, and lets it blink from now on.
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        self.lit = true;
+        self.blink = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(BLINK).await;
+                let turned = this.update(cx, |field, cx| {
+                    field.lit = !field.lit;
+                    cx.notify();
+                });
+                if turned.is_err() {
+                    return;
+                }
+            }
+        });
+        cx.notify();
     }
 
     fn cursor(&self) -> usize {
@@ -110,7 +171,7 @@ impl Field {
         self.selected = at..at;
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.wake(cx);
     }
 
     fn select_to(&mut self, at: usize, window: &Window, cx: &mut Context<Self>) {
@@ -122,7 +183,7 @@ impl Field {
         self.reversed = at < fixed;
         self.selected = at.min(fixed)..at.max(fixed);
         window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.wake(cx);
     }
 
     fn erase(&mut self, to: usize, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,8 +241,7 @@ impl Field {
     }
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        window.focus(&self.focus, cx);
-        window.request_virtual_keyboard();
+        self.start_typing(window, cx);
         if let (Some(bounds), Some(line)) = (&self.bounds, &self.line)
             && !self.text.is_empty()
         {
@@ -195,7 +255,7 @@ impl Field {
 
     fn paint(field: &Entity<Self>, bounds: Bounds<Pixels>, window: &mut Window, cx: &mut App) {
         let this = field.read(cx);
-        let (focus, empty) = (this.focus.clone(), this.text.is_empty());
+        let (focus, empty, lit) = (this.focus.clone(), this.text.is_empty(), this.lit);
         let (text, color) = match empty {
             true => (this.placeholder.clone(), c(SOFT)),
             false => (this.text.clone(), c(INK)),
@@ -233,8 +293,11 @@ impl Field {
                 Bounds::from_corners(point(from, bounds.top()), point(to, bounds.bottom()));
             window.paint_quad(fill(chosen, c(BLUE).opacity(0.4)));
         }
+        // The cursor stands before the placeholder, not on it.
+        let beside = empty && focus.is_focused(window);
+        let aside = px(if beside { 4. } else { 0. });
         line.paint(
-            bounds.origin,
+            bounds.origin + point(aside, px(0.)),
             bounds.size.height,
             TextAlign::Left,
             None,
@@ -242,7 +305,7 @@ impl Field {
             cx,
         )
         .ok();
-        if focus.is_focused(window) && from == to {
+        if lit && focus.is_focused(window) && from == to {
             let bar = Bounds::new(
                 point(cursor, bounds.top()),
                 size(px(2.), bounds.size.height),
@@ -256,6 +319,12 @@ impl Field {
 }
 
 impl EntityInputHandler for Field {
+    /// On Wayland the on-screen keyboard comes to whatever says yes here.
+    /// Keys that are really pressed get in either way.
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.typing || !cfg!(target_os = "linux")
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,
@@ -289,7 +358,7 @@ impl EntityInputHandler for Field {
         self.selected = self.narrow(&range);
         self.reversed = false;
         window.notify_text_selection_changed(&self.focus);
-        cx.notify();
+        self.wake(cx);
     }
 
     fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
@@ -303,7 +372,7 @@ impl EntityInputHandler for Field {
     fn unmark_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.marked = None;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.wake(cx);
     }
 
     fn replace_text_in_range(
@@ -316,7 +385,7 @@ impl EntityInputHandler for Field {
         self.put(range, text);
         self.marked = None;
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.wake(cx);
     }
 
     fn replace_and_mark_text_in_range(
@@ -336,7 +405,7 @@ impl EntityInputHandler for Field {
             self.selected = chosen.start.min(end)..chosen.end.min(end);
         }
         window.notify_text_input_changed(&self.focus);
-        cx.notify();
+        self.wake(cx);
     }
 
     fn bounds_for_range(

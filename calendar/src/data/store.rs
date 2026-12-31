@@ -12,13 +12,15 @@ use jiff::civil::DateTime;
 use jiff::tz::TimeZone;
 use jiff::{Timestamp, ZonedDateTime};
 
-use crate::dates::*;
-use crate::ical::{self, Component, Prop};
-use crate::recur::{Freq, Rule};
+use crate::data::dates::*;
+use crate::data::ical::{self, Component, Prop};
+use crate::data::recur::{Freq, Rule};
 
 pub struct Calendar {
     pub path: PathBuf,
     pub name: String,
+    /// Someone gave it this name; it is not one the app came with.
+    pub named: bool,
     pub color: u32,
 }
 
@@ -182,7 +184,47 @@ pub fn default_root() -> PathBuf {
     data.unwrap_or_else(home).join("calendars")
 }
 
+/// Marks a calendar whose name was changed.
+const NAMED: &str = ".notboring-named";
+
 impl Store {
+    /// A new, empty calendar, after all the others.
+    pub fn add_calendar(&mut self, name: &str, color: u32) -> io::Result<()> {
+        // The letter sorts it behind the numbered ones of the first start.
+        let folder = format!("notboring-c{:x}", Timestamp::now().as_microsecond());
+        let path = self.root.join(folder);
+        fs::create_dir_all(&path)?;
+        write_file(&path.join("color"), &format!("#{color:06X}"))?;
+        write_file(&path.join("displayname"), name)?;
+        self.reload()
+    }
+
+    /// Writes down the name calendar `i` has now. Events only know its
+    /// place in the list, so none of them has to be read again.
+    pub fn keep_name(&self, i: usize) -> io::Result<()> {
+        let Calendar { path, name, .. } = &self.calendars[i];
+        write_file(&path.join("displayname"), name)?;
+        write_file(&path.join(NAMED), "")
+    }
+
+    pub fn set_color(&mut self, i: usize, color: u32) -> io::Result<()> {
+        let calendar = &mut self.calendars[i];
+        calendar.color = color;
+        write_file(&calendar.path.join("color"), &format!("#{color:06X}"))
+    }
+
+    /// Deletes a calendar with everything in it, for good.
+    pub fn remove_calendar(&mut self, i: usize) -> io::Result<()> {
+        let path = self.calendars[i].path.clone();
+        // Out of sight in one step first: a phone that dies half way
+        // through does not leave half a calendar.
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let gone = path.with_file_name(format!(".deleted-{name}"));
+        fs::rename(&path, &gone)?;
+        self.reload()?;
+        fs::remove_dir_all(gone)
+    }
+
     /// Opens the calendars under `root`; an empty folder gets the ones named
     /// in `first`, with their colours.
     pub fn open(root: PathBuf, zone: TimeZone, first: &[(&str, u32)]) -> io::Result<Self> {
@@ -241,6 +283,7 @@ impl Store {
             }
             self.calendars.push(Calendar {
                 name: own("displayname").unwrap_or(folder),
+                named: path.join(NAMED).exists(),
                 color: color.unwrap_or(0x5B6B9E),
                 path,
             });
@@ -852,6 +895,49 @@ mod tests {
         s.change(&event, &moved, Span::One).unwrap();
         assert!(!event.event.file.exists());
         assert_eq!(s.day(day_number(date(2026, 5, 1)))[0].event.calendar, 1);
+    }
+
+    #[test]
+    fn calendars_come_and_go() {
+        let mut s = store("Europe/Moscow");
+        let day = date(2026, 12, 31);
+        let mut in_b = draft(day.at(9, 0, 0, 0), Repeat::Never);
+        s.create(&in_b).unwrap();
+        in_b.calendar = 1;
+        s.create(&in_b).unwrap();
+        s.add_calendar("Спорт", 0xABCDEF).unwrap();
+        let names = |s: &Store| {
+            s.calendars
+                .iter()
+                .map(|c| c.name.clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(&s), ["A", "B", "Спорт"]);
+        assert_eq!(
+            (s.calendars[2].color, s.calendars[2].named),
+            (0xABCDEF, false)
+        );
+
+        s.calendars[1].name = "Дом".into();
+        s.keep_name(1).unwrap();
+        s.set_color(1, 0x010203).unwrap();
+        s.reload().unwrap();
+        assert_eq!(names(&s), ["A", "Дом", "Спорт"]);
+        assert_eq!(
+            (s.calendars[1].color, s.calendars[1].named),
+            (0x010203, true)
+        );
+
+        // Its events go with it, and those of the others stay theirs.
+        let path = s.calendars[0].path.clone();
+        s.remove_calendar(0).unwrap();
+        assert!(!path.exists());
+        assert_eq!(names(&s), ["Дом", "Спорт"]);
+        let left = s.day(day_number(day));
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].event.calendar, 0);
+        let hidden = fs::read_dir(&s.root).unwrap().flatten();
+        assert_eq!(hidden.count(), 2, "nothing is left behind");
     }
 
     #[test]

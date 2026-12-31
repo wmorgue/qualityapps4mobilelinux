@@ -2,12 +2,13 @@
 
 use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
 
+use crate::app::motion::Zone;
 use crate::app::{Calendar, New, Today};
-use crate::dates::*;
-use crate::look::*;
-use crate::motion::Zone;
-use crate::parts::{EventLine, PartName, held_together};
-use crate::store::Occurrence;
+use crate::components::buttons::{press, round_button};
+use crate::components::events::{EventLine, PartName, held_together};
+use crate::components::look::*;
+use crate::data::dates::*;
+use crate::data::store::Occurrence;
 
 const SIDE: f32 = 24.;
 
@@ -97,7 +98,7 @@ impl Calendar {
     /// The sheet's handle, the day's name, and what makes an event.
     fn day_title(&self, width: f32, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let words = self.words;
-        let handle = Self::press("handle")
+        let handle = press("handle")
             .h(px(30.))
             .pt(px(11.))
             .flex()
@@ -105,7 +106,7 @@ impl Calendar {
             .child(div().w(px(32.)).h(px(3.)).rounded_full().bg(c(SOFT)))
             .on_click(cx.listener(|this, _, _, cx| this.set_wide(!this.wide, cx)));
         let today = (self.day != self.today()).then(|| {
-            Self::press("today")
+            press("today")
                 .h(px(44.))
                 .px(px(12.))
                 .flex()
@@ -115,21 +116,7 @@ impl Calendar {
                 .child(words.pick("Сегодня", "Today"))
                 .on_click(cx.listener(|this, _, window, cx| this.go_today(&Today, window, cx)))
         });
-        let add = Self::press("add")
-            .size(px(44.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .child(
-                div()
-                    .size(px(34.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_full()
-                    .bg(c(WELL))
-                    .child(Self::icon("plus.svg")),
-            )
+        let add = round_button("add", "plus.svg")
             .on_click(cx.listener(|this, _, window, cx| this.new_event(&New, window, cx)));
         div()
             .id("title")
@@ -186,7 +173,7 @@ impl Calendar {
                     .child(words.pick("Свободно", "Free"))
             });
             // The name, and the empty room under it, make an event there.
-            let head = Self::press(("part", i))
+            let head = press(("part", i))
                 .child(name)
                 .children(free)
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -241,7 +228,7 @@ impl Calendar {
                     past: !o.all_day() && o.end <= self.now,
                 };
                 lines.push(
-                    Self::press(("event", *count)).child(line).on_click(
+                    press(("event", *count)).child(line).on_click(
                         cx.listener(move |this, _, _, cx| this.open_event(o.clone(), cx)),
                     ),
                 );

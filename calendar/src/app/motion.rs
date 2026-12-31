@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{Context, ScrollEvent, ScrollSource, TouchPhase, Window, point, px};
 
-use crate::app::{Calendar, PULL};
-use crate::dates::*;
+use super::{Calendar, PULL};
+use crate::data::dates::*;
 
 const SETTLE: f32 = 0.3;
 /// From one date on the strip to the next.

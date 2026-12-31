@@ -5,7 +5,7 @@
 
 use jiff::civil::{Date, DateTime};
 
-use crate::dates::*;
+use crate::data::dates::*;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Freq {

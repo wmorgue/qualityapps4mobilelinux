@@ -2,34 +2,38 @@
 //! that `tests/screens.rs` can drive the real screens.
 
 pub mod app;
-pub mod dates;
-pub mod dates_view;
-pub mod day;
-pub mod field;
-pub mod ical;
-pub mod look;
-pub mod motion;
-pub mod parts;
-pub mod recur;
-pub mod sheet;
-pub mod store;
+pub mod components;
+pub mod data;
+pub mod device;
+pub mod screens;
 pub mod words;
 
 use std::borrow::Cow;
 
 use gpui::{App, AssetSource, SharedString};
 
+use crate::components::look;
 use crate::words::Words;
+
+/// What the app is called where it is shown.
+pub const NAME: &str = "NotBoring Calendar";
+/// Where its source is.
+pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
 pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> gpui::Result<Option<Cow<'static, [u8]>>> {
-        if path != "plus.svg" {
-            return Ok(None);
-        }
-        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="M10 3v14M3 10h14" fill="none" stroke="black" stroke-width="1.4"/></svg>"#;
-        Ok(Some(Cow::Borrowed(svg.as_bytes())))
+        let (line, width) = match path {
+            "plus.svg" => ("M10 3v14M3 10h14", 1.4),
+            "chevron.svg" => ("M7 3l7 7-7 7", 2.),
+            "away.svg" => ("M5 15L15 5M7 5h8v8", 2.),
+            _ => return Ok(None),
+        };
+        let svg = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20"><path d="{line}" fill="none" stroke="black" stroke-width="{width}"/></svg>"#
+        );
+        Ok(Some(Cow::Owned(svg.into_bytes())))
     }
 
     fn list(&self, _: &str) -> gpui::Result<Vec<SharedString>> {

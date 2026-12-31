@@ -16,15 +16,18 @@ mod mac {
     use std::{env, fs, path::PathBuf};
 
     use calendar::app::Calendar;
-    use calendar::dates::*;
-    use calendar::recur::Freq;
-    use calendar::sheet::Sheet;
-    use calendar::store::{Draft, Repeat, Store};
+    use calendar::components::field::Field;
+    use calendar::data::dates::*;
+    use calendar::data::recur::Freq;
+    use calendar::data::store::{Draft, Repeat, Store};
+    use calendar::device::denial::Denial;
+    use calendar::device::prefs::{Language, Prefs, default_file};
+    use calendar::screens::Sheet;
     use calendar::words::Words;
     use calendar::{Assets, first_calendars, set_up};
     use gpui::{
-        AnyWindowHandle, AppContext, Entity, Pixels, Point, TouchEvent, TouchId, TouchPhase,
-        VisualTestAppContext, point, px, size,
+        AnyWindowHandle, AppContext, Entity, Focusable, Pixels, Point, TouchEvent, TouchId,
+        TouchPhase, VisualTestAppContext, point, px, size,
     };
     use jiff::civil::{DateTime, date};
     use jiff::tz::TimeZone;
@@ -236,11 +239,14 @@ mod mac {
         let root = env::temp_dir().join(format!("calendar-screens-{}", std::process::id()));
         // Before any thread is there to read it.
         unsafe { env::set_var("NOTBORING_CALENDARS", &root) };
-        let words = Words {
-            russian: env::var_os("ENGLISH").is_none(),
-            week_start: 0,
-            twelve: env::var_os("ENGLISH").is_some(),
+        unsafe { env::set_var("NOTBORING_CONFIG", root.join("settings/calendar.json")) };
+        let prefs = Prefs {
+            language: Some(Language::Russian),
+            week_start: Some(0),
+            twelve: Some(false),
+            ..Default::default()
         };
+        let words = Words::new(&prefs, &Denial::read());
         let mut store = Store::open(
             root.clone(),
             TimeZone::get("Europe/Moscow").unwrap(),
@@ -258,7 +264,7 @@ mod mac {
         let mut view = None;
         let window = cx
             .open_offscreen_window(size(px(SIZE.0), px(SIZE.1)), |window, cx| {
-                let new = cx.new(|cx| Calendar::new(store, words, Some(now), window, cx));
+                let new = cx.new(|cx| Calendar::new(store, prefs, Some(now), window, cx));
                 view = Some(new.clone());
                 new
             })
@@ -291,7 +297,7 @@ mod mac {
 
     type Check = (&'static str, fn(&mut Hand));
 
-    const CHECKS: [Check; 13] = [
+    const CHECKS: [Check; 22] = [
         (
             "the day falls into its parts, neighbours hold together",
             parts,
@@ -310,6 +316,21 @@ mod mac {
         ("deleting asks first", deleting),
         ("Back does not lose what was typed", back_asks),
         ("a calendar can be switched off", calendars),
+        ("the settings take hold at once and are kept", settings),
+        ("everything is there in English", english),
+        ("the cursor waits in the title without a keyboard", cursor),
+        ("a dial clicks at each stop and only there", clicks),
+        ("a new calendar is made and used", new_calendar),
+        ("a calendar is renamed everywhere as it is typed", renaming),
+        ("a colour of one's own is taken once it is one", own_color),
+        (
+            "deleting a calendar asks, and takes its events",
+            deleting_calendar,
+        ),
+        (
+            "a question waits until the keyboard is gone",
+            question_after_keyboard,
+        ),
         ("what moves comes to rest", motion_ends),
     ];
 
@@ -515,7 +536,7 @@ mod mac {
             let view = h.view.clone();
             h.cx.update(|cx| view.update(cx, |c, _| c.still = still));
         };
-        h.press("today");
+        h.key("t");
         still(h, false);
         h.press("handle");
         h.swipe((350., 600.), (80., 600.));
@@ -538,8 +559,8 @@ mod mac {
     fn calendars(h: &mut Hand) {
         let before = h.titles(today()).len();
         h.press("handle");
-        h.press("calendars");
-        h.shot("calendars");
+        h.press("settings");
+        h.shot("settings");
         h.press("calendar-1");
         assert_eq!(h.titles(today()).len(), before - 4);
         h.press("calendar-1");
@@ -547,5 +568,288 @@ mod mac {
         h.key("back");
         assert!(h.read(|c| c.sheet.is_none() && c.wide));
         h.key("back");
+    }
+
+    fn kept() -> Prefs {
+        Prefs::load(&default_file())
+    }
+
+    fn settings(h: &mut Hand) {
+        h.press("handle");
+        h.press("settings");
+        h.press("hours-1");
+        assert!(h.read(|c| c.words.twelve));
+        assert_eq!(kept().twelve, Some(true));
+        h.press("week-1");
+        assert_eq!(h.read(|c| c.words.week_start), 6);
+        h.press("hours-0");
+        h.press("week-0");
+        let felt = h.read(|c| c.feel.count.get());
+        // These two stand below the edge.
+        h.swipe((200., 700.), (200., 300.));
+        h.shot("settings-end");
+        h.press("vibration");
+        h.press("clicks");
+        assert_eq!((kept().vibration, kept().clicks), (false, false));
+        h.press("vibration");
+        h.press("clicks");
+        assert_eq!((kept().vibration, kept().clicks), (true, true));
+        assert_eq!(h.read(|c| c.feel.count.get()), felt + 4);
+        h.press("done");
+        assert!(h.read(|c| c.sheet.is_none()));
+        h.press("handle");
+    }
+
+    fn english(h: &mut Hand) {
+        h.press("handle");
+        h.press("settings");
+        h.press("language-1");
+        assert_eq!(kept().language, Some(Language::English));
+        let names = h.read(|c| [0, 1, 2].map(|i| c.calendar_name(i).to_string()));
+        assert_eq!(names, ["Personal", "Work", "Routine"]);
+        h.press("hours-1");
+        h.shot("en-settings");
+        h.press("done");
+        h.shot("en-month");
+        h.press("handle");
+        h.shot("en-today");
+        h.press("add");
+        h.shot("en-editor");
+        h.key("back");
+        h.press("handle");
+        h.press("settings");
+        h.press("language-2");
+        h.press("hours-0");
+        let names = h.read(|c| [0, 1, 2].map(|i| c.calendar_name(i).to_string()));
+        assert_eq!(names, ["Личное", "Работа", "Распорядок"]);
+        h.press("done");
+        h.press("handle");
+    }
+
+    fn names(h: &mut Hand) -> Vec<String> {
+        h.read(|c| {
+            let all = 0..c.store.calendars.len();
+            all.map(|i| c.calendar_name(i).to_string()).collect()
+        })
+    }
+
+    fn shows(h: &mut Hand, id: &str) -> bool {
+        h.draw();
+        h.cx.update_window(h.window, |_, window, _| window.debug_bounds(id))
+            .unwrap()
+            .is_some()
+    }
+
+    fn new_calendar(h: &mut Hand) {
+        h.press("handle");
+        h.press("settings");
+        h.press("calendar-new");
+        h.press("calendar-done");
+        assert_eq!(names(h).len(), 3, "it needs a name");
+        h.cx.simulate_input(h.window, "Спорт");
+        h.press("color-4");
+        h.shot("calendar-new");
+        h.press("calendar-done");
+        assert_eq!(names(h), ["Личное", "Работа", "Распорядок", "Спорт"]);
+        h.shot("settings-four");
+        assert!(h.read(|c| matches!(c.sheet, Some(Sheet::Settings))));
+        h.press("done");
+        h.press("handle");
+        h.press("today");
+        h.press("add");
+        h.cx.simulate_input(h.window, "Йога");
+        h.press("in-3");
+        h.press("save");
+        assert!(h.titles(today()).iter().any(|(title, _)| title == "Йога"));
+    }
+
+    fn renaming(h: &mut Hand) {
+        let file = |h: &mut Hand| {
+            let path = h.read(|c| c.store.calendars[1].path.clone());
+            fs::read_to_string(path.join("displayname")).unwrap()
+        };
+        h.press("handle");
+        h.press("settings");
+        h.press("calendar-page-1");
+        h.shot("calendar");
+        h.press("calendar-name");
+        h.cx.simulate_input(h.window, "!");
+        assert_eq!(names(h)[1], "Работа!", "at once");
+        assert_eq!(file(h), "Работа");
+        h.cx.advance_clock(Duration::from_millis(450));
+        assert_eq!(file(h), "Работа!", "and soon in the file");
+        // A name that is only gone for now is not taken over.
+        for _ in 0..7 {
+            h.key("backspace");
+        }
+        assert_eq!(names(h)[1], "Р");
+        // This is also what the app would call it in English.
+        h.key("backspace");
+        h.cx.simulate_input(h.window, "Work");
+        h.press("calendar-back");
+        assert_eq!((names(h)[1].as_str(), file(h).as_str()), ("Work", "Work"));
+        assert!(h.read(|c| matches!(c.sheet, Some(Sheet::Settings))));
+        h.press("done");
+        h.press("handle");
+    }
+
+    fn own_color(h: &mut Hand) {
+        let color = |h: &mut Hand| h.read(|c| c.store.calendars[3].color);
+        h.press("handle");
+        h.press("settings");
+        h.press("calendar-page-3");
+        assert!(!shows(h, "hex"));
+        let before = color(h);
+        h.press("color-own");
+        h.cx.simulate_input(h.window, "#12F4G6");
+        h.press("calendar-done");
+        h.shot("calendar-hex-wrong");
+        assert!(shows(h, "hex"), "it stays until it is a colour");
+        assert_eq!(color(h), before);
+        h.key("backspace");
+        h.key("backspace");
+        h.cx.simulate_input(h.window, "c");
+        assert_eq!(color(h), before);
+        h.cx.simulate_input(h.window, "9");
+        assert_eq!(color(h), 0x12F4C9, "at once");
+        h.shot("calendar-hex");
+        h.press("calendar-done");
+        assert!(h.read(|c| matches!(c.sheet, Some(Sheet::Settings))));
+        let path = h.read(|c| c.store.calendars[3].path.clone());
+        assert_eq!(fs::read_to_string(path.join("color")).unwrap(), "#12F4C9");
+        // It is there again next time, and gone with a colour from the row.
+        h.press("calendar-page-3");
+        h.press("color-own");
+        assert!(shows(h, "hex"));
+        h.press("color-4");
+        assert!(!shows(h, "hex"));
+        assert_eq!(color(h), before);
+        h.press("calendar-back");
+        // Pressing this would open a browser, so it is only looked at.
+        h.draw();
+        h.swipe((200., 800.), (200., 100.));
+        h.swipe((200., 800.), (200., 100.));
+        assert!(shows(h, "source"));
+        h.shot("settings-about");
+        h.press("done");
+        h.press("handle");
+    }
+
+    fn deleting_calendar(h: &mut Hand) {
+        let folder = h.read(|c| c.store.calendars[3].path.clone());
+        h.press("handle");
+        h.press("settings");
+        h.press("calendar-page-3");
+        h.press("Удалить календарь");
+        h.shot("calendar-delete");
+        h.press("Отмена");
+        assert_eq!(names(h).len(), 4);
+        h.press("Удалить календарь");
+        h.press("Удалить");
+        assert_eq!(names(h), ["Личное", "Work", "Распорядок"]);
+        assert!(!folder.exists());
+        assert!(h.titles(today()).iter().all(|(title, _)| title != "Йога"));
+        h.press("done");
+        h.press("handle");
+    }
+
+    fn question_after_keyboard(h: &mut Hand) {
+        let keyboard = |h: &mut Hand, height| {
+            let view = h.view.clone();
+            h.cx.update(|cx| view.update(cx, |c, _| c.keyboard = height));
+        };
+        let cursor_in = |h: &mut Hand, field: &Entity<Field>| {
+            let field = field.clone();
+            let found = h.cx.update_window(h.window, |_, window, cx| {
+                field.focus_handle(cx).is_focused(window)
+            });
+            found.unwrap()
+        };
+        h.press("add");
+        let title = title(h);
+        h.press("title-field");
+        h.cx.simulate_input(h.window, "Тест");
+        keyboard(h, 300.);
+        h.press("cancel");
+        assert!(!cursor_in(h, &title), "nothing holds the keyboard");
+        assert!(!shows(h, "Не сохранять"), "and nothing is asked over it");
+        keyboard(h, 0.);
+        assert!(shows(h, "Не сохранять"));
+        h.press("Продолжить");
+        assert!(cursor_in(h, &title));
+        assert!(!h.cx.read_entity(&title, |f, _| f.typing));
+        // A keyboard that does not go must not hide the question for ever.
+        keyboard(h, 300.);
+        h.press("cancel");
+        std::thread::sleep(Duration::from_millis(520));
+        assert!(shows(h, "Не сохранять"));
+        keyboard(h, 0.);
+        h.press("Не сохранять");
+        assert!(!h.editing());
+    }
+
+    fn title(h: &mut Hand) -> Entity<Field> {
+        h.read(|c| match &c.sheet {
+            Some(Sheet::Edit(editor)) => editor.title.clone(),
+            _ => panic!("no editor"),
+        })
+    }
+
+    fn cursor(h: &mut Hand) {
+        h.press("add");
+        let title = title(h);
+        h.draw();
+        let state = |h: &mut Hand| h.cx.read_entity(&title, |f, _| (f.typing, f.lit));
+        let view = title.clone();
+        let focused =
+            h.cx.update_window(h.window, |_, window, cx| {
+                view.focus_handle(cx).is_focused(window)
+            })
+            .unwrap();
+        assert!(focused, "the cursor is in the title");
+        assert_eq!(state(h), (false, true), "and asks for no keyboard");
+        let half = Duration::from_millis(540);
+        // The first tap on it does.
+        h.press("title-field");
+        assert_eq!(state(h), (true, true));
+        h.cx.advance_clock(half);
+        assert!(!state(h).1, "the cursor blinks");
+        h.shot("editor-cursor-off");
+        h.cx.advance_clock(half);
+        assert!(state(h).1);
+        h.cx.advance_clock(half);
+        h.cx.simulate_input(h.window, "а");
+        assert!(state(h).1, "typing shows it again");
+        h.key("backspace");
+        h.key("back");
+        assert!(!h.editing());
+    }
+
+    fn clicks(h: &mut Hand) {
+        h.press("add");
+        let count = |h: &mut Hand| h.read(|c| c.feel.count.get());
+        let before = count(h);
+        let time = h.center("time-dial");
+        let (x, y) = (f32::from(time.x), f32::from(time.y));
+        // Four points are not half way to the next mark.
+        h.tap(x + 4., y);
+        assert_eq!(count(h), before);
+        h.tap(x + 57., y);
+        assert_eq!(count(h), before + 1, "a tap runs there with one click");
+        h.swipe((x, y), (x - 57., y));
+        let turned = count(h) - before - 1;
+        assert!((3..=6).contains(&turned), "{turned} clicks for six marks");
+        let date = h.center("date-dial");
+        h.tap(f32::from(date.x) + 52., date.y.into());
+        assert_eq!(count(h), before + turned + 2);
+        // The end cannot go before the start, so there is nothing to click.
+        h.press("end");
+        h.tap(f32::from(date.x) - 156., date.y.into());
+        let stopped = count(h);
+        h.tap(f32::from(date.x) - 156., date.y.into());
+        assert_eq!(count(h), stopped);
+        h.key("back");
+        assert!(h.editing(), "the time was changed");
+        h.press("Не сохранять");
     }
 }

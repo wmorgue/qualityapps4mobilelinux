@@ -4,8 +4,10 @@ use std::env;
 
 use jiff::civil::{Date, DateTime};
 
-use crate::dates::{from_number, weekday};
-use crate::recur::{Freq, Rule};
+use crate::data::dates::{from_number, weekday};
+use crate::data::recur::{Freq, Rule};
+use crate::device::denial::Denial;
+use crate::device::prefs::{Language, Prefs};
 
 #[derive(Clone, Copy, PartialEq)]
 pub struct Words {
@@ -84,17 +86,29 @@ const DAYS: [[&str; 7]; 4] = [
 ];
 
 impl Words {
-    /// By `NOTBORING_LANG` or the locale; Russian where there is none.
-    pub fn from_system() -> Self {
-        let names = ["NOTBORING_LANG", "LC_ALL", "LC_MESSAGES", "LANG"];
-        let set = names.iter().filter_map(|name| env::var(name).ok());
-        let locale = set.into_iter().find(|v| !v.is_empty()).unwrap_or_default();
-        let none = locale.is_empty() || locale.starts_with("C") || locale.starts_with("POSIX");
+    /// What is set in the app goes first, then `NOTBORING_LANG`, Denial's
+    /// settings and the locale. English where none of them says.
+    pub fn new(prefs: &Prefs, denial: &Denial) -> Self {
+        let names = ["LC_ALL", "LC_MESSAGES", "LANG"];
+        let set = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
+        let system = names.into_iter().find_map(set).unwrap_or_default();
+        let locale = match set("NOTBORING_LANG") {
+            Some(own) => own,
+            None if denial.english && system.starts_with("ru") => String::new(),
+            None => system,
+        };
+        Self::choose(prefs, denial, &locale)
+    }
+
+    fn choose(prefs: &Prefs, denial: &Denial, locale: &str) -> Self {
         let american = locale == "en" || locale.starts_with("en_US");
         Words {
-            russian: none || locale.starts_with("ru"),
-            week_start: if american { 6 } else { 0 },
-            twelve: american,
+            russian: match prefs.language {
+                Some(language) => language == Language::Russian,
+                None => locale.starts_with("ru"),
+            },
+            week_start: prefs.week_start.unwrap_or(if american { 6 } else { 0 }),
+            twelve: prefs.twelve.or(denial.twelve).unwrap_or(american),
         }
     }
 
@@ -198,10 +212,13 @@ impl Words {
 
     /// The hours a part of the day takes.
     pub fn hours(&self, from: i64, to: i64) -> String {
-        match (self.russian, self.twelve) {
-            (true, _) => format!("с {from} до {to}"),
-            (_, true) => format!("{} to {}", twelve(from), twelve(to)),
-            _ => format!("{from} to {to}"),
+        let (from, to) = match self.twelve {
+            true => (twelve(from), twelve(to)),
+            false => (from.to_string(), to.to_string()),
+        };
+        match self.russian {
+            true => format!("с {from} до {to}"),
+            false => format!("{from} to {to}"),
         }
     }
 
@@ -224,6 +241,22 @@ fn twelve(hour: i64) -> String {
 mod tests {
     use super::*;
     use jiff::civil::date;
+
+    #[test]
+    fn the_language_is_what_was_set_last() {
+        let usual = Denial::parse("");
+        let mut prefs = Prefs::default();
+        let words = |prefs: &Prefs, locale: &str| Words::choose(prefs, &usual, locale);
+        // Phones leave the locale at this.
+        assert!(!words(&prefs, "C.UTF-8").russian);
+        assert!(words(&prefs, "ru_RU.UTF-8").russian);
+        let american = words(&prefs, "en_US.UTF-8");
+        assert_eq!((american.week_start, american.twelve), (6, true));
+        prefs.language = Some(Language::Russian);
+        prefs.twelve = Some(false);
+        let set = words(&prefs, "en_US.UTF-8");
+        assert_eq!((set.russian, set.week_start, set.twelve), (true, 6, false));
+    }
 
     #[test]
     fn hours_on_both_clocks() {

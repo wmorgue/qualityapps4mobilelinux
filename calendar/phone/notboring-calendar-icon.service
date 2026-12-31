@@ -1,0 +1,6 @@
+[Unit]
+Description=Today on the icon of NotBoring Calendar
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/notboring-calendar --icon

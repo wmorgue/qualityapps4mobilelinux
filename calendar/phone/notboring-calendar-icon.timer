@@ -1,0 +1,13 @@
+[Unit]
+Description=Changes the icon of NotBoring Calendar at midnight
+
+[Timer]
+# Asleep at midnight, the phone does it when it wakes.
+OnCalendar=*-*-* 00:00:00
+AccuracySec=1s
+OnStartupSec=1
+OnClockChange=yes
+OnTimezoneChange=yes
+
+[Install]
+WantedBy=timers.target

@@ -1,23 +1,31 @@
 //! The app: one screen with the dates above and the day on a sheet below.
 
+pub mod motion;
+
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
 use gpui::{
-    App, Context, Div, ElementId, FocusHandle, Focusable, KeyBinding, ScrollHandle, SharedString,
-    Stateful, Subscription, Task, Window, actions, div, prelude::*, px, svg,
+    App, Context, FocusHandle, Focusable, KeyBinding, ScrollHandle, SharedString, Subscription,
+    Task, Window, actions, div, prelude::*, px,
 };
 use jiff::{ZonedDateTime, civil::DateTime};
 
-use crate::dates::*;
-use crate::field::{self, chord};
-use crate::look::*;
-use crate::motion::{Pan, Slide, Zone};
-use crate::sheet::Sheet;
-use crate::store::{self, Occurrence, Store};
+use crate::components::buttons::press;
+use crate::components::field::{self, chord};
+use crate::components::look::*;
+use crate::data::dates::*;
+use crate::data::store::{self, Occurrence, Store};
+use crate::device::denial::Denial;
+use crate::device::feel::Feel;
+use crate::device::icon;
+use crate::device::prefs::{self, Prefs};
+use crate::first_calendars;
+use crate::screens::Sheet;
 use crate::words::Words;
+use motion::{Pan, Slide, Zone};
 
 actions!(calendar, [Back, New, Today, Earlier, Later, Save]);
 
@@ -28,7 +36,10 @@ pub const PULL: f32 = 252.;
 
 pub struct Calendar {
     pub store: Store,
+    pub prefs: Prefs,
+    pub denial: Denial,
     pub words: Words,
+    pub feel: Feel,
     pub focus: FocusHandle,
     pub now: DateTime,
     /// Nothing moves by itself: for tests.
@@ -51,7 +62,10 @@ pub struct Calendar {
     pub hidden: HashSet<String>,
     pub trouble: Option<SharedString>,
     pub top: f32,
-    keyboard: f32,
+    /// How much of the window the on-screen keyboard takes.
+    pub keyboard: f32,
+    /// When something was last asked over a page with fields.
+    pub asked: Option<Instant>,
     _clock: Task<()>,
     _watch: Vec<Subscription>,
 }
@@ -81,18 +95,24 @@ impl Calendar {
     /// `fixed` stops the clock at a time, for tests.
     pub fn new(
         store: Store,
-        words: Words,
+        prefs: Prefs,
         fixed: Option<DateTime>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let now = fixed.unwrap_or_else(store::now);
+        let denial = Denial::read();
         let mut watch = vec![cx.observe_window_activation(window, |this, window, cx| {
             if !window.is_window_active() {
                 return;
             }
             // The phone may have slept through the minutes.
-            this.now = if this.still { this.now } else { store::now() };
+            if !this.still {
+                this.tick();
+            }
+            // And Denial may have been set another way.
+            this.denial = Denial::read();
+            this.follow();
             cx.notify();
             // Something else may have changed the files meanwhile.
             if this.sheet.is_none() {
@@ -119,7 +139,7 @@ impl Calendar {
                     .timer(Duration::from_secs(left))
                     .await;
                 let ticked = this.update(cx, |this, cx| {
-                    this.now = store::now();
+                    this.tick();
                     cx.notify();
                 });
                 if ticked.is_err() {
@@ -130,7 +150,10 @@ impl Calendar {
         let hidden = fs::read_to_string(store::default_root().join(".notboring-hidden"));
         let this = Calendar {
             store,
-            words,
+            words: Words::new(&prefs, &denial),
+            feel: Feel::new(&prefs, &denial, fixed.is_some()),
+            prefs,
+            denial,
             focus: cx.focus_handle(),
             now,
             still: fixed.is_some(),
@@ -154,15 +177,41 @@ impl Calendar {
             trouble: None,
             top: f32::from(window.system_insets().top),
             keyboard: 0.,
+            asked: None,
             _clock: clock,
             _watch: watch,
         };
         window.focus(&this.focus, cx);
+        if !this.still {
+            icon::show_day(now.day());
+        }
         this
+    }
+
+    fn tick(&mut self) {
+        let now = store::now();
+        if now.date() != self.now.date() {
+            icon::show_day(now.day());
+        }
+        self.now = now;
     }
 
     pub fn today(&self) -> i32 {
         day_number(self.now.date())
+    }
+
+    /// Takes over what the settings say.
+    fn follow(&mut self) {
+        self.words = Words::new(&self.prefs, &self.denial);
+        self.feel.follow(&self.prefs, &self.denial);
+    }
+
+    pub fn set(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Prefs)) {
+        change(&mut self.prefs);
+        let saved = self.prefs.save(&prefs::default_file());
+        self.report(saved);
+        self.follow();
+        cx.notify();
     }
 
     pub fn report(&mut self, result: io::Result<()>) {
@@ -187,6 +236,30 @@ impl Calendar {
     pub fn folder(&self, calendar: usize) -> String {
         let name = self.store.calendars[calendar].path.file_name();
         name.unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// The name of a calendar. Those the first start made go by the
+    /// language of the app until someone names them.
+    pub fn calendar_name(&self, i: usize) -> SharedString {
+        let name = &self.store.calendars[i].name;
+        if self.store.calendars[i].named {
+            return name.clone().into();
+        }
+        let folder = self.folder(i);
+        let made = folder
+            .strip_prefix("notboring-")
+            .and_then(|n| n.parse::<usize>().ok());
+        let own = |russian| {
+            let words = Words {
+                russian,
+                ..self.words
+            };
+            Some(first_calendars(words).get(made?.checked_sub(1)?)?.0)
+        };
+        match own(self.words.russian) {
+            Some(here) if [own(true), own(false)].contains(&Some(name)) => here.into(),
+            _ => name.clone().into(),
+        }
     }
 
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
@@ -215,23 +288,6 @@ impl Calendar {
         self.edit_new(self.day as i64 * 1440 + hour * 60, 60, window, cx);
     }
 
-    pub fn press(id: impl Into<ElementId>) -> Stateful<Div> {
-        let id = id.into();
-        div()
-            .id(id.clone())
-            .debug_selector(|| id.to_string())
-            .cursor_pointer()
-            .active(|s| s.opacity(0.55))
-    }
-
-    pub fn icon(path: &'static str) -> impl IntoElement {
-        svg()
-            .path(path)
-            .size(px(16.))
-            .text_color(c(INK))
-            .flex_none()
-    }
-
     /// Whether something on screen still has a way to go.
     pub fn in_motion(&self) -> bool {
         let slides = [&self.strip, &self.page, &self.grid, &self.pull];
@@ -239,7 +295,7 @@ impl Calendar {
     }
 
     fn trouble_note(&self, text: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        Self::press("trouble")
+        press("trouble")
             .absolute()
             .bottom(px(40.))
             .left(px(16.))

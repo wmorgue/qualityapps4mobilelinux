@@ -1,7 +1,9 @@
 [Desktop Entry]
 Type=Application
-Name=Calendar
-Name[ru]=Календарь
+Name=NotBoring Calendar
+GenericName=Calendar
+GenericName[ru]=Календарь
+Keywords=calendar;events;schedule;календарь;события;
 Exec=notboring-calendar
 Icon=notboring.Calendar
 Categories=Office;Calendar;
