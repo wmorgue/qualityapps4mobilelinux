@@ -20,9 +20,11 @@ mod mac {
     use calendar::data::dates::*;
     use calendar::data::recur::Freq;
     use calendar::data::store::{Draft, Repeat, Store};
+    use calendar::device::browser::Browser;
     use calendar::device::denial::Denial;
     use calendar::device::prefs::{Language, Prefs, default_file};
     use calendar::screens::Sheet;
+    use calendar::screens::settings::Link;
     use calendar::words::Words;
     use calendar::{Assets, first_calendars, set_up};
     use gpui::{
@@ -297,7 +299,7 @@ mod mac {
 
     type Check = (&'static str, fn(&mut Hand));
 
-    const CHECKS: [Check; 22] = [
+    const CHECKS: [Check; 23] = [
         (
             "the day falls into its parts, neighbours hold together",
             parts,
@@ -323,6 +325,7 @@ mod mac {
         ("a new calendar is made and used", new_calendar),
         ("a calendar is renamed everywhere as it is typed", renaming),
         ("a colour of one's own is taken once it is one", own_color),
+        ("a link asks first, and says when nothing can open it", link),
         (
             "deleting a calendar asks, and takes its events",
             deleting_calendar,
@@ -725,12 +728,47 @@ mod mac {
         assert!(!shows(h, "hex"));
         assert_eq!(color(h), before);
         h.press("calendar-back");
-        // Pressing this would open a browser, so it is only looked at.
-        h.draw();
+        h.press("done");
+        h.press("handle");
+    }
+
+    fn link(h: &mut Hand) {
+        let asks = |h: &mut Hand| h.read(|c| c.link.is_some());
+        let put = |h: &mut Hand, link| {
+            let view = h.view.clone();
+            h.cx.update(|cx| {
+                view.update(cx, |c, cx| {
+                    c.link = Some(link);
+                    cx.notify();
+                })
+            });
+        };
+        h.press("handle");
+        h.press("settings");
         h.swipe((200., 800.), (200., 100.));
         h.swipe((200., 800.), (200., 100.));
-        assert!(shows(h, "source"));
         h.shot("settings-about");
+        h.press("source");
+        // Pressing "Открыть" would open a browser on this computer, so that
+        // it is there is all that is looked at.
+        assert!(shows(h, "Открыть"));
+        h.press("Отмена");
+        assert!(!asks(h));
+        h.press("source");
+        h.key("escape");
+        assert!(!asks(h) && h.read(|c| matches!(c.sheet, Some(Sheet::Settings))));
+
+        let name = Some("Vector5 Beta".into());
+        put(h, Link::Ask(Browser { name }));
+        h.shot("link");
+        // Beside the panel is as good as "Отмена".
+        h.tap(200., 200.);
+        assert!(!asks(h));
+        put(h, Link::NoBrowser);
+        assert!(!shows(h, "Открыть"));
+        h.shot("link-no-browser");
+        h.press("Понятно");
+        assert!(!asks(h));
         h.press("done");
         h.press("handle");
     }

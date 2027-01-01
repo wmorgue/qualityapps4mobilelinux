@@ -15,10 +15,8 @@ const APART: Duration = Duration::from_millis(28);
 pub enum Click {
     /// From one small mark to the next.
     Light,
-    /// Over an hour.
+    /// Over an hour, or on to another day.
     Firm,
-    /// On to another day.
-    Day,
 }
 
 pub struct Feel {
@@ -84,11 +82,13 @@ impl Feel {
         self.last.set(Some(now));
         #[cfg(target_os = "linux")]
         if self.vibration > 0. {
-            let (length, strength) = match click {
-                Click::Light => (8, 0.16),
-                Click::Firm | Click::Day => (11, 0.28),
+            // As little as can be felt: one swing of the Phone 1's motor,
+            // which takes 5.9 ms, at a tenth of its strength.
+            let strength = match click {
+                Click::Light => 0.09,
+                Click::Firm => 0.12,
             };
-            self.motor.push(length, strength * self.vibration);
+            self.motor.push(6, strength * self.vibration);
         }
         if self.clicks {
             self.sound.play(click);

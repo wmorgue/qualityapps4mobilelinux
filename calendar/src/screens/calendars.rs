@@ -15,7 +15,7 @@ use crate::components::buttons::{color_dot, press, sign, text_button, wide_butto
 use crate::components::field::Field;
 use crate::components::form::{Lever, heading, mark};
 use crate::components::look::*;
-use crate::components::panels::{from_below, question, shade};
+use crate::components::panels::{from_below, pair, question, shade};
 use crate::data::store::default_root;
 
 /// Typing has to rest this long before the name goes to its file.
@@ -407,20 +407,13 @@ impl Calendar {
                     false => format!("{title} “{name}”?"),
                 };
                 let keep = wide_button(words.pick("Отмена", "Cancel"), INK)
-                    .flex_1()
                     .on_click(cx.listener(|this, _, window, cx| this.calendar_back(window, cx)));
                 let delete = wide_button(words.pick("Удалить", "Delete"), DANGER)
-                    .flex_1()
                     .on_click(cx.listener(|this, _, window, cx| this.delete_calendar(window, cx)));
-                let buttons = div()
-                    .px(px(16.))
-                    .flex()
-                    .gap(px(8.))
-                    .child(keep)
-                    .child(delete);
+                let buttons = pair(keep, delete);
                 let panel = from_below(keyboard)
                     .bottom(px(0.))
-                    .child(question(quoted, Some(text)))
+                    .child(question(quoted, Some(text.into())))
                     .child(buttons);
                 let shade = shade(1.)
                     .on_click(cx.listener(|this, _, window, cx| this.calendar_back(window, cx)));

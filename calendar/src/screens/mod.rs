@@ -44,12 +44,15 @@ impl Calendar {
     }
 
     pub(crate) fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.sheet = None;
+        (self.sheet, self.link) = (None, None);
         window.focus(&self.focus, cx);
         cx.notify();
     }
 
     pub fn sheet_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.link.take().is_some() {
+            return cx.notify();
+        }
         match &mut self.sheet {
             Some(Sheet::Edit(_)) => self.editor_back(window, cx),
             Some(Sheet::Calendar(_)) => self.calendar_back(window, cx),

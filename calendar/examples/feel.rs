@@ -29,7 +29,7 @@ fn main() {
     // And through two weeks.
     sleep(Duration::from_millis(500));
     for _ in 0..14 {
-        feel.click(Click::Day);
+        feel.click(Click::Firm);
         sleep(Duration::from_millis(160));
     }
     sleep(Duration::from_millis(300));

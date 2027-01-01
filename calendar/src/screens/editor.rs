@@ -107,8 +107,7 @@ impl Editor {
         match which {
             _ if now == was => None,
             Which::Time if !over_hour => Some(Click::Light),
-            Which::Time => Some(Click::Firm),
-            Which::Date => Some(Click::Day),
+            _ => Some(Click::Firm),
         }
     }
 

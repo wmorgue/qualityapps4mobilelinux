@@ -24,6 +24,7 @@ use crate::device::icon;
 use crate::device::prefs::{self, Prefs};
 use crate::first_calendars;
 use crate::screens::Sheet;
+use crate::screens::settings::Link;
 use crate::words::Words;
 use motion::{Pan, Slide, Zone};
 
@@ -60,6 +61,8 @@ pub struct Calendar {
     pub risen: Option<Instant>,
     /// Folder names of the calendars that are switched off.
     pub hidden: HashSet<String>,
+    /// What is asked before the link in the settings opens.
+    pub link: Option<Link>,
     pub trouble: Option<SharedString>,
     pub top: f32,
     /// How much of the window the on-screen keyboard takes.
@@ -174,6 +177,7 @@ impl Calendar {
                 .lines()
                 .map(String::from)
                 .collect(),
+            link: None,
             trouble: None,
             top: f32::from(window.system_insets().top),
             keyboard: 0.,

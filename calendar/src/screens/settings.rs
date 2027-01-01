@@ -3,16 +3,24 @@
 use std::env;
 use std::path::Path;
 
-use gpui::{AnyElement, Context, Div, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, SharedString, Stateful, div, prelude::*, px};
 
 use crate::app::Calendar;
-use crate::components::buttons::{chip, chips, press, sign, text_button};
+use crate::components::buttons::{chip, chips, press, sign, text_button, wide_button};
 use crate::components::form::{heading, switch_line};
 use crate::components::look::*;
+use crate::components::panels::{from_below, pair, question, shade};
 use crate::data::store::default_root;
+use crate::device::browser::{self, Browser};
 use crate::device::feel::Click;
 use crate::device::prefs::{Language, Prefs};
 use crate::{NAME, REPOSITORY};
+
+/// What comes up after a tap on the link.
+pub enum Link {
+    Ask(Browser),
+    NoBrowser,
+}
 
 impl Calendar {
     pub(super) fn settings_page(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -106,7 +114,13 @@ impl Calendar {
             .text_size(px(16.))
             .child(words.pick("Исходный код на GitHub", "Source code on GitHub"))
             .child(sign("away.svg", 12., SOFT))
-            .on_click(|_, _, cx| cx.open_url(REPOSITORY));
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.link = Some(match browser::find() {
+                    Some(browser) => Link::Ask(browser),
+                    None => Link::NoBrowser,
+                });
+                cx.notify();
+            }));
         let title = div()
             .pt(px(8.))
             .text_size(px(33.))
@@ -154,7 +168,74 @@ impl Calendar {
             .flex_col()
             .child(header)
             .child(page)
+            .children(self.link.as_ref().map(|link| self.link_panel(link, cx)))
             .into_any_element()
+    }
+
+    fn link_panel(&self, link: &Link, cx: &mut Context<Self>) -> Stateful<Div> {
+        let words = self.words;
+        let address = REPOSITORY.trim_start_matches("https://");
+        let leave = |text| {
+            wide_button(text, INK).on_click(cx.listener(|this, _, _, cx| {
+                this.link = None;
+                cx.notify();
+            }))
+        };
+        let (title, text, buttons) = match link {
+            Link::Ask(browser) => {
+                let open = wide_button(words.pick("Открыть", "Open"), INK).on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.link = None;
+                        cx.open_url(REPOSITORY);
+                        cx.notify();
+                    },
+                ));
+                let title = match &browser.name {
+                    Some(name) if words.russian => format!("Открыть в браузере {name}?"),
+                    Some(name) => format!("Open the link in {name}?"),
+                    None => words
+                        .pick(
+                            "Открыть ссылку в браузере?",
+                            "Open the link in the browser?",
+                        )
+                        .into(),
+                };
+                let cancel = leave(words.pick("Отмена", "Cancel"));
+                (title, address.to_string(), pair(cancel, open))
+            }
+            Link::NoBrowser => {
+                let what = words.pick(
+                    "Установите браузер или откройте этот адрес на другом устройстве:",
+                    "Install a browser, or open this address on another device:",
+                );
+                let button = leave(words.pick("Понятно", "OK"));
+                (
+                    words.pick("Браузер не найден", "No browser found").into(),
+                    format!("{what} {address}"),
+                    div().px(px(16.)).child(button),
+                )
+            }
+        };
+        let shade = shade(1.)
+            .top(px(0.))
+            .left(px(0.))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.link = None;
+                cx.notify();
+            }));
+        let panel = from_below(0.)
+            .bottom(px(0.))
+            .child(question(title, Some(text.into())))
+            .child(buttons);
+        // With a name: the settings have a shade of their own beneath.
+        div()
+            .id("link-panel")
+            .absolute()
+            .top(px(0.))
+            .left(px(0.))
+            .size_full()
+            .child(shade)
+            .child(panel)
     }
 
     /// Chips of which one is chosen, and what each sets.

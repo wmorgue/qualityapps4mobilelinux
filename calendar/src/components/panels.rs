@@ -27,7 +27,7 @@ pub fn from_below(keyboard: f32) -> Div {
 }
 
 /// What a panel asks, and in smaller letters what comes of it.
-pub fn question(title: impl Into<SharedString>, text: Option<&'static str>) -> Div {
+pub fn question(title: impl Into<SharedString>, text: Option<SharedString>) -> Div {
     div()
         .px(px(24.))
         .pt(px(28.))
@@ -49,6 +49,16 @@ pub fn question(title: impl Into<SharedString>, text: Option<&'static str>) -> D
                 .text_color(c(SOFT))
                 .child(text)
         }))
+}
+
+/// Two buttons of one width next to each other.
+pub fn pair(left: Stateful<Div>, right: Stateful<Div>) -> Div {
+    div()
+        .px(px(16.))
+        .flex()
+        .gap(px(8.))
+        .child(left.flex_1())
+        .child(right.flex_1())
 }
 
 /// A panel over the whole screen, `down` from its place.
