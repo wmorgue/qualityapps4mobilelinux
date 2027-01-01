@@ -49,7 +49,7 @@ for day in range(1, 32):
         f'<circle cx="{SIDE / 2 + (i - 1) * 32:g}" cy="204" r="9" fill="{color}"/>'
         for i, color in enumerate(DOTS)
     )
-    with open(f"{sys.argv[2]}/notboring.Calendar-{day}.svg", "w") as out:
+    with open(f"{sys.argv[2]}/quality.Calendar-{day}.svg", "w") as out:
         out.write(
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {SIDE} {SIDE}">'
             f'<rect width="{SIDE}" height="{SIDE}" rx="56" fill="#121212"/>'

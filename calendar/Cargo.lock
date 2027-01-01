@@ -758,6 +758,7 @@ dependencies = [
  "pulseaudio",
  "serde_json",
  "unicode-segmentation",
+ "url",
  "zbus 5.19.2",
 ]
 

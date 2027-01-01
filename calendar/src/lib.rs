@@ -1,4 +1,4 @@
-//! NotBoring Calendar. The program is in `main.rs`; the rest is a library so
+//! Quality Calendar. The program is in `main.rs`; the rest is a library so
 //! that `tests/screens.rs` can drive the real screens.
 
 pub mod app;
@@ -16,7 +16,7 @@ use crate::components::look;
 use crate::words::Words;
 
 /// What the app is called where it is shown.
-pub const NAME: &str = "NotBoring Calendar";
+pub const NAME: &str = "Quality Calendar";
 /// Where its source is.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 
@@ -27,6 +27,8 @@ impl AssetSource for Assets {
         let (line, width) = match path {
             "plus.svg" => ("M10 3v14M3 10h14", 1.4),
             "chevron.svg" => ("M7 3l7 7-7 7", 2.),
+            "updown.svg" => ("M6 8l4-4 4 4M6 12l4 4 4-4", 1.6),
+            "check.svg" => ("M4 10.5l4 4 8-9", 1.8),
             "away.svg" => ("M5 15L15 5M7 5h8v8", 2.),
             _ => return Ok(None),
         };

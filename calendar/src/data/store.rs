@@ -37,6 +37,8 @@ pub struct Event {
     pub file: PathBuf,
     pub title: String,
     pub place: String,
+    /// As it stands in the file, a link or not.
+    pub link: String,
     pub notes: String,
     /// Wall-clock times in `zone`. The end of an all-day event is the day
     /// after its last one.
@@ -128,6 +130,7 @@ impl Repeat {
 pub struct Draft {
     pub title: String,
     pub place: String,
+    pub link: String,
     pub calendar: usize,
     pub all_day: bool,
     pub start: DateTime,
@@ -145,6 +148,7 @@ impl Draft {
         Draft {
             title: event.title.clone(),
             place: event.place.clone(),
+            link: event.link.clone(),
             calendar: event.calendar,
             all_day: event.all_day,
             start: occurrence.start,
@@ -390,7 +394,7 @@ impl Store {
         event.set(Prop::new("UID", &uid));
         let mut root = Component::new("VCALENDAR");
         root.set(Prop::new("VERSION", "2.0"));
-        root.set(Prop::new("PRODID", "-//NotBoring//Calendar 0.1//EN"));
+        root.set(Prop::new("PRODID", "-//Quality//Calendar 0.1//EN"));
         self.fill(&mut event, draft);
         root.children.push(event);
         let file = self.calendars[draft.calendar]
@@ -522,6 +526,10 @@ impl Store {
     fn fill(&self, event: &mut Component, draft: &Draft) {
         event.set(Prop::new("SUMMARY", ical::escape(&draft.title)));
         event.set(Prop::new("LOCATION", ical::escape(&draft.place)));
+        // Left alone unless it changed: it may have parameters.
+        if address(event) != draft.link {
+            event.set(Prop::new("URL", draft.link.clone()));
+        }
         event.set(Prop::new("DURATION", ""));
         event.set(Prop::new("RRULE", draft.repeat.text()));
         let name = self.zone.iana_name().filter(|name| *name != "UTC");
@@ -622,6 +630,7 @@ fn read_event(event: &Component, calendar: usize, file: &Path) -> Option<Event> 
         file: file.into(),
         title: event.text("SUMMARY"),
         place: event.text("LOCATION"),
+        link: address(event),
         notes: event.text("DESCRIPTION"),
         end: end.max(start),
         start,
@@ -633,6 +642,14 @@ fn read_event(event: &Component, calendar: usize, file: &Path) -> Option<Event> 
         replaces: event.get("RECURRENCE-ID").and_then(in_zone),
         zone,
     })
+}
+
+/// An address is not escaped the way text is.
+fn address(event: &Component) -> String {
+    event
+        .get("URL")
+        .map(|prop| prop.value.trim().to_string())
+        .unwrap_or_default()
 }
 
 fn read_time(prop: &Prop) -> Option<(DateTime, bool, Zone)> {
@@ -742,6 +759,7 @@ mod tests {
         Draft {
             title: "Стендап; срочно".into(),
             place: "".into(),
+            link: "".into(),
             calendar: 0,
             all_day: false,
             start,
@@ -762,6 +780,35 @@ mod tests {
         let text = format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{body}END:VCALENDAR\r\n");
         fs::write(store.calendars[0].path.join(file), text).unwrap();
         store.reload().unwrap();
+    }
+
+    #[test]
+    fn a_link_is_kept_as_it_was_until_it_changes() {
+        let mut s = store("UTC");
+        let day = date(2026, 12, 31);
+        let line = "URL;VALUE=URI:message:%3Ca\\,b%3E\r\n";
+        let event =
+            format!("BEGIN:VEVENT\r\nUID:1\r\nDTSTART:20261231T100000Z\r\n{line}END:VEVENT\r\n");
+        put(&mut s, "1.ics", &event);
+        let text = |s: &Store| fs::read_to_string(s.calendars[0].path.join("1.ics")).unwrap();
+        let change = |s: &mut Store, edit: fn(&mut Draft)| {
+            let o = s.day(day_number(day)).remove(0);
+            let mut draft = Draft::of(&o);
+            edit(&mut draft);
+            s.change(&o, &draft, Span::One).unwrap();
+        };
+        change(&mut s, |draft| draft.title = "Other".into());
+        assert!(text(&s).contains(line));
+        change(&mut s, |draft| {
+            draft.link = "https://a.example/?b=1,2;3".into()
+        });
+        assert!(text(&s).contains("\r\nURL:https://a.example/?b=1,2;3\r\n"));
+        assert_eq!(
+            s.day(day_number(day))[0].event.link,
+            "https://a.example/?b=1,2;3"
+        );
+        change(&mut s, |draft| draft.link = String::new());
+        assert!(!text(&s).contains("URL"));
     }
 
     #[test]

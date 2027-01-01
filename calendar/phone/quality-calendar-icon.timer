@@ -1,5 +1,5 @@
 [Unit]
-Description=Changes the icon of NotBoring Calendar at midnight
+Description=Changes the icon of Quality Calendar at midnight
 
 [Timer]
 # Asleep at midnight, the phone does it when it wakes.

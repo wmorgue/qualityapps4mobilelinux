@@ -24,11 +24,11 @@ mod mac {
     use calendar::device::denial::Denial;
     use calendar::device::prefs::{Language, Prefs, default_file};
     use calendar::screens::Sheet;
-    use calendar::screens::settings::Link;
+    use calendar::screens::link::Link;
     use calendar::words::Words;
     use calendar::{Assets, first_calendars, set_up};
     use gpui::{
-        AnyWindowHandle, AppContext, Entity, Focusable, Pixels, Point, TouchEvent, TouchId,
+        AnyWindowHandle, AppContext, Bounds, Entity, Focusable, Pixels, Point, TouchEvent, TouchId,
         TouchPhase, VisualTestAppContext, point, px, size,
     };
     use jiff::civil::{DateTime, date};
@@ -175,6 +175,7 @@ mod mac {
             let draft = Draft {
                 title: title.into(),
                 place: place.into(),
+                link: String::new(),
                 calendar,
                 all_day,
                 start,
@@ -299,7 +300,7 @@ mod mac {
 
     type Check = (&'static str, fn(&mut Hand));
 
-    const CHECKS: [Check; 23] = [
+    const CHECKS: [Check; 27] = [
         (
             "the day falls into its parts, neighbours hold together",
             parts,
@@ -322,7 +323,13 @@ mod mac {
         ("everything is there in English", english),
         ("the cursor waits in the title without a keyboard", cursor),
         ("a dial clicks at each stop and only there", clicks),
+        ("the repeat is chosen from a menu", repeat_menu),
+        (
+            "only a link is taken for one, and it asks first",
+            event_link,
+        ),
         ("a new calendar is made and used", new_calendar),
+        ("the calendars stand in one line that rolls", calendar_line),
         ("a calendar is renamed everywhere as it is typed", renaming),
         ("a colour of one's own is taken once it is one", own_color),
         ("a link asks first, and says when nothing can open it", link),
@@ -335,6 +342,7 @@ mod mac {
             question_after_keyboard,
         ),
         ("what moves comes to rest", motion_ends),
+        ("panels come up on a spring", springs),
     ];
 
     fn parts(h: &mut Hand) {
@@ -658,12 +666,186 @@ mod mac {
         assert!(h.read(|c| matches!(c.sheet, Some(Sheet::Settings))));
         h.press("done");
         h.press("handle");
-        h.press("today");
         h.press("add");
         h.cx.simulate_input(h.window, "Йога");
+        let edge = h.center("calendars").y.into();
+        h.swipe((350., edge), (100., edge));
         h.press("in-3");
         h.press("save");
         assert!(h.titles(today()).iter().any(|(title, _)| title == "Йога"));
+    }
+
+    fn bounds(h: &mut Hand, id: &str) -> Bounds<Pixels> {
+        h.draw();
+        h.cx.update_window(h.window, |_, window, _| window.debug_bounds(id))
+            .unwrap()
+            .unwrap_or_else(|| panic!("nothing called {id} on screen"))
+    }
+
+    fn calendar_line(h: &mut Hand) {
+        h.press("add");
+        h.shot("editor-calendars");
+        let all = [0, 1, 2, 3].map(|i| bounds(h, &format!("in-{i}")));
+        assert!(all.iter().all(|one| one.top() == all[0].top()));
+        assert!(all[3].right() > px(SIZE.0), "they do not all fit");
+        let y = f32::from(all[0].center().y);
+        // Up and down it is the form that moves, not the line.
+        h.swipe((200., y), (204., y - 90.));
+        assert_eq!(bounds(h, "in-0").left(), all[0].left());
+        let y = f32::from(bounds(h, "in-0").center().y);
+        h.swipe((350., y), (60., y));
+        assert!(bounds(h, "in-3").right() <= px(SIZE.0));
+        assert!(h.editing() && bounds(h, "in-0").center().y == px(y));
+        h.shot("editor-calendars-end");
+        h.key("back");
+        assert!(!h.editing(), "rolling chose nothing");
+        // A calendar further along is in sight from the start.
+        open(h, today(), "Йога");
+        h.press("Изменить");
+        h.draw();
+        assert!(bounds(h, "in-3").right() <= px(SIZE.0));
+        h.key("back");
+        assert!(!h.editing());
+    }
+
+    fn repeat_menu(h: &mut Hand) {
+        let rule = |h: &mut Hand, n| {
+            h.read(|c| {
+                let all = c.on_day(n);
+                let o = all.iter().find(|o| o.event.title == "Полить цветы");
+                o.map(|o| o.event.rule_text.clone())
+            })
+        };
+        h.press("today");
+        h.press("add");
+        h.cx.simulate_input(h.window, "Полить цветы");
+        assert!(!shows(h, "repeat-0"), "the menu is closed");
+        h.press("repeat");
+        h.shot("editor-repeat");
+        h.key("back");
+        assert!(h.editing() && !shows(h, "repeat-0"));
+        h.press("repeat");
+        h.tap(200., 60.);
+        assert!(h.editing() && !shows(h, "repeat-0"), "beside it is away");
+        h.press("save");
+        assert_eq!(rule(h, today()).as_deref(), Some(""), "never by default");
+        open(h, today(), "Полить цветы");
+        h.press("Изменить");
+        h.press("repeat");
+        h.press("repeat-1");
+        assert!(h.editing() && !shows(h, "repeat-0"), "choosing closes it");
+        h.shot("editor-repeat-chosen");
+        h.press("save");
+        assert_eq!(rule(h, today() + 1).as_deref(), Some("FREQ=DAILY"));
+        open(h, today(), "Полить цветы");
+        h.press("Удалить");
+        h.press("Удалить это и следующие");
+        assert_eq!(rule(h, today()), None);
+    }
+
+    fn event_link(h: &mut Hand) {
+        let links = |h: &mut Hand| {
+            h.read(|c| {
+                let all = c.on_day(today());
+                let o = all.iter().find(|o| o.event.title == "Созвон");
+                o.map(|o| o.event.link.clone())
+            })
+        };
+        h.press("add");
+        h.cx.simulate_input(h.window, "Созвон");
+        h.press("link-field");
+        h.cx.simulate_input(h.window, "в зуме");
+        h.press("save");
+        assert!(h.editing(), "that is no link");
+        h.shot("editor-link-wrong");
+        for _ in 0..6 {
+            h.key("backspace");
+        }
+        h.cx.simulate_input(h.window, "meet.example.com/abc-defg?pwd=42");
+        h.shot("editor-link");
+        h.press("save");
+        assert!(!h.editing());
+        let whole = "https://meet.example.com/abc-defg?pwd=42";
+        assert_eq!(links(h).as_deref(), Some(whole));
+        open(h, today(), "Созвон");
+        h.shot("event-link");
+        h.press("event-link");
+        // As in the settings, "Открыть" is not pressed.
+        assert!(shows(h, "Открыть"));
+        assert_eq!(
+            h.read(|c| c.link.as_ref().map(|l| l.address.clone()))
+                .as_deref(),
+            Some(whole)
+        );
+        h.shot("event-link-asks");
+        h.key("back");
+        assert!(h.read(|c| c.link.is_none() && c.sheet.is_some()));
+        h.press("Изменить");
+        h.key("back");
+        assert!(!h.editing(), "nothing was changed");
+        open(h, today(), "Созвон");
+        h.press("Удалить");
+        h.press("Удалить событие");
+        assert_eq!(links(h), None);
+    }
+
+    /// Looks at where the top of `id` is until it rests, and says by how much
+    /// it went past that and how long it took.
+    fn watch(h: &mut Hand, id: &str) -> (f32, f32) {
+        let start = std::time::Instant::now();
+        let mut way = vec![f32::from(bounds(h, id).top())];
+        while h.read(|c| c.in_motion()) {
+            assert!(start.elapsed() < Duration::from_secs(3), "{id} never rests");
+            std::thread::sleep(Duration::from_millis(8));
+            way.push(f32::from(bounds(h, id).top()));
+        }
+        let (first, last) = (way[0], f32::from(bounds(h, id).top()));
+        assert!(first > last + 100., "{id} comes from below: {first} {last}");
+        let highest = way.iter().copied().fold(f32::MAX, f32::min);
+        (last - highest, start.elapsed().as_secs_f32())
+    }
+
+    fn rest(h: &mut Hand) {
+        h.draw();
+        while h.read(|c| c.in_motion()) {
+            h.draw();
+        }
+    }
+
+    fn springs(h: &mut Hand) {
+        let still = |h: &mut Hand, still| {
+            let view = h.view.clone();
+            h.cx.update(|cx| view.update(cx, |c, _| c.still = still));
+        };
+        still(h, false);
+        let sprung = |h: &mut Hand, id: &str| {
+            let (past, seconds) = watch(h, id);
+            assert!(past > 1., "{id} went only {past} past its place");
+            assert!(seconds < 1.5, "{id} took {seconds}");
+        };
+        open(h, today(), "Зал");
+        sprung(h, "Изменить");
+        h.press("Изменить");
+        sprung(h, "title-field");
+        h.press("repeat");
+        sprung(h, "repeat-0");
+        h.press("repeat-2");
+        h.key("back");
+        sprung(h, "Не сохранять");
+        h.press("Не сохранять");
+        h.press("handle");
+        rest(h);
+        h.press("settings");
+        sprung(h, "done");
+        h.press("calendar-page-2");
+        rest(h);
+        h.press("Удалить календарь");
+        sprung(h, "Удалить");
+        h.press("Отмена");
+        h.press("calendar-back");
+        h.press("done");
+        still(h, true);
+        h.press("handle");
     }
 
     fn renaming(h: &mut Hand) {
@@ -759,12 +941,23 @@ mod mac {
         assert!(!asks(h) && h.read(|c| matches!(c.sheet, Some(Sheet::Settings))));
 
         let name = Some("Vector5 Beta".into());
-        put(h, Link::Ask(Browser { name }));
+        let to = |browser| Link {
+            address: "https://github.com/wmorgue/qualityapps4mobilelinux".into(),
+            browser,
+        };
+        put(h, to(Some(Browser { name })));
         h.shot("link");
         // Beside the panel is as good as "Отмена".
         h.tap(200., 200.);
         assert!(!asks(h));
-        put(h, Link::NoBrowser);
+        let mut long = to(None);
+        long.address += &"/a-very-long-way".repeat(60);
+        put(h, long);
+        h.shot("link-long");
+        let ok = bounds(h, "Понятно");
+        assert!(ok.top() > px(SIZE.1 / 2.) && ok.bottom() < px(SIZE.1));
+        h.press("Понятно");
+        put(h, to(None));
         assert!(!shows(h, "Открыть"));
         h.shot("link-no-browser");
         h.press("Понятно");

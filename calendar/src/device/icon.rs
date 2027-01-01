@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-const ICON: &str = "notboring.Calendar";
+const ICON: &str = "quality.Calendar";
 
 fn data() -> PathBuf {
     let set = env::var_os("XDG_DATA_HOME").map(PathBuf::from);
@@ -49,12 +49,12 @@ mod tests {
 
     #[test]
     fn the_entry_follows_the_day() {
-        let entry = "[Desktop Entry]\nExec=a\nIcon=notboring.Calendar\nCategories=Office;\n";
+        let entry = "[Desktop Entry]\nExec=a\nIcon=quality.Calendar\nCategories=Office;\n";
         let first = with_day(entry, 1).unwrap();
         assert_eq!(first, entry.replace("Calendar\nC", "Calendar-1\nC"));
         assert_eq!(with_day(&first, 1), None);
         let later = with_day(&first, 12).unwrap();
-        assert!(later.contains("\nIcon=notboring.Calendar-12\n"));
+        assert!(later.contains("\nIcon=quality.Calendar-12\n"));
         assert!(with_day(&later, 1).unwrap().contains("Calendar-1\n"));
         assert_eq!(with_day("Icon=other\n", 1), None);
     }
@@ -62,21 +62,21 @@ mod tests {
     #[test]
     fn nothing_changes_where_the_icons_are_not() {
         let data = env::temp_dir().join(format!("notboring-icon-{}", std::process::id()));
-        let entry = data.join("applications/notboring.Calendar.desktop");
+        let entry = data.join("applications/quality.Calendar.desktop");
         let icons = data.join("icons/hicolor/scalable/apps");
         fs::create_dir_all(entry.parent().unwrap()).unwrap();
         fs::create_dir_all(&icons).unwrap();
-        fs::write(&entry, "Icon=notboring.Calendar\n").unwrap();
-        fs::write(icons.join("notboring.Calendar-7.svg"), "").unwrap();
+        fs::write(&entry, "Icon=quality.Calendar\n").unwrap();
+        fs::write(icons.join("quality.Calendar-7.svg"), "").unwrap();
         show_in(&data, 8).unwrap();
         assert_eq!(
             fs::read_to_string(&entry).unwrap(),
-            "Icon=notboring.Calendar\n"
+            "Icon=quality.Calendar\n"
         );
         show_in(&data, 7).unwrap();
         assert_eq!(
             fs::read_to_string(&entry).unwrap(),
-            "Icon=notboring.Calendar-7\n"
+            "Icon=quality.Calendar-7\n"
         );
         fs::remove_dir_all(data).unwrap();
     }

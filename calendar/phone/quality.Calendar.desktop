@@ -1,10 +1,10 @@
 [Desktop Entry]
 Type=Application
-Name=NotBoring Calendar
+Name=Quality Calendar
 GenericName=Calendar
 GenericName[ru]=Календарь
 Keywords=calendar;events;schedule;календарь;события;
-Exec=notboring-calendar
-Icon=notboring.Calendar
+Exec=quality-calendar
+Icon=quality.Calendar
 Categories=Office;Calendar;
-StartupWMClass=notboring.Calendar
+StartupWMClass=quality.Calendar

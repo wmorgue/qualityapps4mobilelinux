@@ -166,7 +166,7 @@ mod output {
     }
 
     pub fn open(mix: Arc<Mutex<Mix>>) -> Result<(Stream, u32), Box<dyn Error>> {
-        let client = Client::from_env(c"NotBoring Calendar")?;
+        let client = Client::from_env(c"Quality Calendar")?;
         let params = PlaybackStreamParams {
             sample_spec: SampleSpec {
                 format: SampleFormat::Float32Le,

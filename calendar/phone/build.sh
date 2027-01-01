@@ -13,5 +13,5 @@ ssh "$host" 'cd notboring-build && docker build -q -t notboring-build:trixie - <
     docker run --rm --user "$(id -u):$(id -g)" -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target \
         -v "$PWD/src:/src" -v "$PWD/cache:/cache" notboring-build:trixie cargo build --release --locked'
 mkdir -p phone/out
-scp -q "$host:notboring-build/cache/target/release/notboring-calendar" phone/out/
-ls -l phone/out/notboring-calendar
+scp -q "$host:notboring-build/cache/target/release/quality-calendar" phone/out/
+ls -l phone/out/quality-calendar

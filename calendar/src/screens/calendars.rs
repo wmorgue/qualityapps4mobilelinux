@@ -11,11 +11,12 @@ use gpui::{
 
 use super::Sheet;
 use crate::app::Calendar;
+use crate::app::motion::Rise;
 use crate::components::buttons::{color_dot, press, sign, text_button, wide_button};
 use crate::components::field::Field;
 use crate::components::form::{Lever, heading, mark};
 use crate::components::look::*;
-use crate::components::panels::{from_below, pair, question, shade};
+use crate::components::panels::{from_below, over, pair, question, shade};
 use crate::data::store::default_root;
 
 /// Typing has to rest this long before the name goes to its file.
@@ -179,7 +180,7 @@ impl Calendar {
             _ => {
                 window.focus(&self.focus, cx);
                 self.sheet = Some(Sheet::Settings);
-                self.risen = None;
+                self.rise = Rise::default();
             }
         }
         cx.notify();
@@ -297,7 +298,7 @@ impl Calendar {
     pub(super) fn calendar_page(
         &self,
         page: &Page,
-        clear: bool,
+        asking: Option<f32>,
         keyboard: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -390,41 +391,31 @@ impl Calendar {
             .child(div().ml(px(-8.)).flex().children(colors))
             .children(hex)
             .children(delete.map(|delete| delete.mt(px(32.))));
-        let ask = (page.deleting && clear)
-            .then_some(page.calendar)
-            .flatten()
-            .map(|i| {
-                let name = self.calendar_name(i);
-                let title =
-                    words.pick("Вы точно хотите удалить", "Are you sure you want to delete");
-                let text = words.pick(
-                    "При удалении этого календаря пропадут все существующие записи \
+        let asked = page.calendar.filter(|_| page.deleting).zip(asking);
+        let ask = asked.map(|(i, come)| {
+            let name = self.calendar_name(i);
+            let title = words.pick("Вы точно хотите удалить", "Are you sure you want to delete");
+            let text = words.pick(
+                "При удалении этого календаря пропадут все существующие записи \
                      без возможности восстановления.",
-                    "All events in this calendar will be deleted and cannot be restored.",
-                );
-                let quoted = match words.russian {
-                    true => format!("{title} «{name}»?"),
-                    false => format!("{title} “{name}”?"),
-                };
-                let keep = wide_button(words.pick("Отмена", "Cancel"), INK)
-                    .on_click(cx.listener(|this, _, window, cx| this.calendar_back(window, cx)));
-                let delete = wide_button(words.pick("Удалить", "Delete"), DANGER)
-                    .on_click(cx.listener(|this, _, window, cx| this.delete_calendar(window, cx)));
-                let buttons = pair(keep, delete);
-                let panel = from_below(keyboard)
-                    .bottom(px(0.))
-                    .child(question(quoted, Some(text.into())))
-                    .child(buttons);
-                let shade = shade(1.)
-                    .on_click(cx.listener(|this, _, window, cx| this.calendar_back(window, cx)));
-                div()
-                    .absolute()
-                    .top(px(0.))
-                    .left(px(0.))
-                    .size_full()
-                    .child(shade)
-                    .child(panel)
-            });
+                "All events in this calendar will be deleted and cannot be restored.",
+            );
+            let quoted = match words.russian {
+                true => format!("{title} «{name}»?"),
+                false => format!("{title} “{name}”?"),
+            };
+            let keep = wide_button(words.pick("Отмена", "Cancel"), INK)
+                .on_click(cx.listener(|this, _, window, cx| this.calendar_back(window, cx)));
+            let delete = wide_button(words.pick("Удалить", "Delete"), DANGER)
+                .on_click(cx.listener(|this, _, window, cx| this.delete_calendar(window, cx)));
+            let buttons = pair(keep, delete);
+            let panel = from_below(keyboard)
+                .child(question(quoted, Some(text.into())))
+                .child(buttons);
+            let shade = shade(come)
+                .on_click(cx.listener(|this, _, window, cx| this.calendar_back(window, cx)));
+            over(shade, panel, come)
+        });
         div()
             .relative()
             .size_full()

@@ -8,7 +8,7 @@ use calendar::{Assets, NAME, first_calendars, set_up};
 use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, prelude::*, px, size};
 use jiff::tz::TimeZone;
 
-const ID: &str = "notboring.Calendar";
+const ID: &str = "quality.Calendar";
 /// The width the screens are drawn for.
 const WIDTH: f32 = 412.;
 

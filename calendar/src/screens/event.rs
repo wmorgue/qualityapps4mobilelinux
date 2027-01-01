@@ -6,8 +6,10 @@ use gpui::{AnyElement, Context, Window, div, prelude::*, px};
 
 use super::{Act, Sheet};
 use crate::app::Calendar;
+use crate::components::buttons::{press, sign};
 use crate::components::form::mark;
 use crate::components::look::*;
+use crate::data::link;
 use crate::data::store::{Draft, Occurrence, Span};
 
 impl Calendar {
@@ -61,6 +63,24 @@ impl Calendar {
         };
         let line = |text: String| div().text_color(c(SOFT)).child(text);
         let calendar = &self.store.calendars[o.event.calendar];
+        // One that no browser opens is only shown.
+        let link = (!o.event.link.is_empty()).then(|| match link::read(&o.event.link) {
+            Some(address) => press("event-link")
+                .h(px(44.))
+                .flex()
+                .items_center()
+                .gap(px(10.))
+                .child(
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child(link::shown(&address).to_string()),
+                )
+                .child(sign("away.svg", 12., SOFT))
+                .on_click(cx.listener(move |this, _, _, cx| this.ask_link(address.clone(), cx)))
+                .into_any_element(),
+            None => line(o.event.link.clone()).truncate().into_any_element(),
+        });
         let about = div()
             .px(px(24.))
             .pt(px(28.))
@@ -95,6 +115,7 @@ impl Calendar {
                     .overflow_y_scroll()
                     .child(o.event.notes.clone())
             }));
+        let about = about.children(link);
         let buttons = if deleting {
             let act = |span| -> Act {
                 let o = o.clone();

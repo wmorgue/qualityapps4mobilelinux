@@ -3,17 +3,21 @@
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Entity, Focusable, SharedString, Window, div, prelude::*, px};
+use gpui::{
+    AnyElement, App, Context, Div, Entity, Focusable, ScrollHandle, SharedString, Window, div,
+    point, prelude::*, px,
+};
 
 use super::{Act, Sheet};
 use crate::app::Calendar;
-use crate::components::buttons::{chip, chips, press, text_button};
+use crate::components::buttons::{chip, press, text_button};
 use crate::components::dial::{DayMark, Dial, Grip, Scale, Turn};
 use crate::components::field::Field;
-use crate::components::form::{heading, mark, switch_line};
+use crate::components::form::{choice_line, heading, mark, menu_line, switch_line};
 use crate::components::look::*;
-use crate::components::panels::{self, from_below, shade};
+use crate::components::panels::{from_below, over, question, shade};
 use crate::data::dates::*;
+use crate::data::link;
 use crate::data::recur::Freq;
 use crate::data::store::{Draft, Occurrence, Repeat, Span};
 use crate::device::feel::Click;
@@ -26,6 +30,8 @@ const STOP: f64 = 5.;
 enum Ask {
     Span,
     Discard,
+    /// Not a question but the menu of repeats, which comes up the same way.
+    Repeat,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -40,6 +46,11 @@ pub struct Editor {
     before: Draft,
     pub title: Entity<Field>,
     place: Entity<Field>,
+    link: Entity<Field>,
+    /// What was in it when it was found to be no link.
+    refused: Option<String>,
+    form: ScrollHandle,
+    calendars: ScrollHandle,
     /// The dials turn the end, not the start.
     on_end: bool,
     /// Where the dials stand: minutes and days since 1970.
@@ -136,10 +147,19 @@ impl Editor {
         (self.time_at, self.date_at) = self.rest();
     }
 
-    fn read(&self, cx: &gpui::App) -> Draft {
+    pub(super) fn asks(&self) -> bool {
+        self.ask.is_some()
+    }
+
+    fn read(&self, cx: &App) -> Draft {
         let mut draft = self.draft.clone();
         draft.title = self.title.read(cx).text.trim().into();
         draft.place = self.place.read(cx).text.trim().into();
+        let typed = self.link.read(cx).text.trim();
+        // What came with the event stays as it was written.
+        if typed != draft.link {
+            draft.link = link::read(typed).unwrap_or(typed.into());
+        }
         draft
     }
 }
@@ -168,6 +188,7 @@ impl Calendar {
         let draft = Draft {
             title: String::new(),
             place: String::new(),
+            link: String::new(),
             calendar: shown.unwrap_or(0),
             all_day: false,
             start: from_minutes(start),
@@ -203,6 +224,8 @@ impl Calendar {
                 cx,
             )
         });
+        let link =
+            cx.new(|cx| Field::new(&draft.link, words.pick("Ссылка", "Link"), 17., window, cx));
         if occurrence.is_none() {
             // The cursor waits in the title; the keyboard comes with a tap.
             window.focus(&title.focus_handle(cx), cx);
@@ -213,6 +236,10 @@ impl Calendar {
             draft,
             title,
             place,
+            link,
+            refused: None,
+            form: ScrollHandle::new(),
+            calendars: ScrollHandle::new(),
             on_end: false,
             time_at: 0.,
             date_at: 0.,
@@ -223,6 +250,7 @@ impl Calendar {
             left: None,
         };
         editor.choose(false);
+        editor.calendars.scroll_to_item(editor.draft.calendar);
         self.feel.wake();
         self.open_sheet(Sheet::Edit(Box::new(editor)), cx);
     }
@@ -248,7 +276,7 @@ impl Calendar {
     fn ask(&mut self, ask: Ask, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(Sheet::Edit(editor)) = &mut self.sheet {
             editor.ask = Some(ask);
-            let fields = [&editor.title, &editor.place].into_iter();
+            let fields = [&editor.title, &editor.place, &editor.link].into_iter();
             let mut left = fields.filter(|field| field.focus_handle(cx).is_focused(window));
             editor.left = left.next().cloned();
             if let Some(field) = &editor.left {
@@ -269,6 +297,12 @@ impl Calendar {
             return;
         }
         let draft = editor.read(cx);
+        let changed = !draft.link.is_empty() && draft.link != editor.before.link;
+        if changed && link::read(&draft.link).is_none() {
+            editor.refused = Some(draft.link);
+            editor.form.set_offset(point(px(0.), px(0.)));
+            return cx.notify();
+        }
         match editor.occurrence.clone() {
             Some(_) if draft == editor.before => self.close(window, cx),
             Some(occurrence) if occurrence.repeats() => self.ask(Ask::Span, window, cx),
@@ -310,7 +344,7 @@ impl Calendar {
     pub(super) fn editor_sheet(
         &self,
         editor: &Editor,
-        clear: bool,
+        asking: Option<f32>,
         keyboard: f32,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -360,53 +394,56 @@ impl Calendar {
                 editor.choose(editor.on_end);
             })
         }));
-        let mut repeats = vec![
-            Repeat::Never,
-            Repeat::Every(Freq::Daily, 1),
-            Repeat::Every(Freq::Weekly, 1),
-            Repeat::Every(Freq::Weekly, 2),
-            Repeat::Every(Freq::Monthly, 1),
-            Repeat::Every(Freq::Yearly, 1),
-        ];
-        if !repeats.contains(&editor.before.repeat) {
-            repeats.push(editor.before.repeat.clone());
-        }
-        let repeats = repeats.into_iter().enumerate().map(|(i, repeat)| {
-            let text: SharedString = match &repeat {
-                Repeat::Never => words.pick("Никогда", "Never").into(),
-                Repeat::Every(freq, n) => words.every(*freq, *n).into(),
-                Repeat::Other(_) => {
-                    let rule = editor
-                        .occurrence
-                        .as_ref()
-                        .and_then(|o| o.event.rule.as_ref());
-                    rule.map(|rule| words.rule(rule)).unwrap_or_default().into()
-                }
-            };
-            chip(("repeat", i), draft.repeat == repeat)
-                .child(text)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change(cx, |editor| editor.draft.repeat = repeat.clone())
-                }))
-        });
-        let repeats: Vec<_> = repeats.collect();
+        let repeat = menu_line(
+            "repeat",
+            words.pick("Повтор", "Repeat"),
+            self.repeat_text(editor, &draft.repeat),
+        )
+        .on_click(cx.listener(|this, _, window, cx| this.ask(Ask::Repeat, window, cx)));
         let calendars = self.store.calendars.iter().enumerate();
         let calendars = calendars.map(|(i, calendar)| {
             let name = self.calendar_name(i);
             chip(("in", i), draft.calendar == i)
+                .flex_none()
                 .child(mark(calendar.color))
                 .child(name)
                 .on_click(cx.listener(move |this, _, _, cx| {
-                    this.change(cx, |editor| editor.draft.calendar = i)
+                    this.change(cx, |editor| {
+                        editor.draft.calendar = i;
+                        editor.calendars.scroll_to_item(i);
+                    })
                 }))
         });
-        let calendars: Vec<_> = calendars.collect();
+        // One line from edge to edge, however many there are.
+        let calendars = div()
+            .id("calendars")
+            .debug_selector(|| "calendars".into())
+            .mx(px(-24.))
+            .px(px(24.))
+            .flex()
+            .gap(px(8.))
+            .overflow_x_scroll()
+            .restrict_scroll_to_axis()
+            .track_scroll(&editor.calendars)
+            .children(calendars);
+        let refused = editor.refused.as_deref() == Some(editor.link.read(cx).text.trim());
+        let refused = refused.then(|| {
+            div()
+                .pt(px(4.))
+                .text_size(px(13.))
+                .text_color(c(DANGER))
+                .child(words.pick(
+                    "Это не ссылка. Пример: example.com/meeting",
+                    "This is not a link. Example: example.com/meeting",
+                ))
+        });
         let form = div()
             .id("form")
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
             .restrict_scroll_to_axis()
+            .track_scroll(&editor.form)
             .child(
                 div()
                     .px(px(24.))
@@ -418,56 +455,31 @@ impl Calendar {
                             .child(editor.title.clone()),
                     )
                     .child(div().pt(px(12.)).child(editor.place.clone()))
+                    .child(
+                        div()
+                            .debug_selector(|| "link-field".into())
+                            .pt(px(12.))
+                            .child(editor.link.clone()),
+                    )
+                    .children(refused)
                     .child(div().h(px(26.)))
                     .child(readings)
                     .children(hours)
                     .child(days)
                     .child(all_day)
+                    .child(repeat)
                     .child(heading(words.pick("Календарь", "Calendar")))
-                    .child(chips().children(calendars))
-                    .child(heading(words.pick("Повтор", "Repeat")))
-                    .child(chips().children(repeats)),
+                    .child(calendars),
             );
-        let ask = editor.ask.filter(|_| clear).map(|ask| {
-            let (question, answers) = match ask {
-                Ask::Span => {
-                    let with = |span| -> Act {
-                        let (o, d) = (editor.occurrence.clone(), editor.read(cx));
-                        Rc::new(move |this, window, cx| {
-                            this.store_draft(o.clone(), d.clone(), span, window, cx)
-                        })
-                    };
-                    let one = words.pick("Только это", "This one only");
-                    let following = words.pick("Это и следующие", "This and following");
-                    let question = words.pick(
-                        "Событие повторяется. Что изменить?",
-                        "This event repeats. What should change?",
-                    );
-                    let mut answers = vec![(one, INK, with(Span::One))];
-                    answers.push((following, INK, with(Span::Following)));
-                    (question, answers)
-                }
-                Ask::Discard => {
-                    let discard: Act = Rc::new(|this, window, cx| this.close(window, cx));
-                    let text = words.pick("Не сохранять", "Discard changes");
-                    let question =
-                        words.pick("Изменения не сохранены.", "The changes are not saved.");
-                    (question, vec![(text, DANGER, discard)])
-                }
+        let ask = editor.ask.zip(asking).map(|(ask, come)| {
+            let panel = from_below(keyboard);
+            let panel = match ask {
+                Ask::Repeat => panel.child(self.repeat_menu(editor, cx)),
+                _ => self.editor_question(ask, editor, panel, cx),
             };
-            let stay: Act = Rc::new(|this, window, cx| this.sheet_back(window, cx));
-            let mut answers = answers;
-            answers.push((words.pick("Продолжить", "Keep editing"), SOFT, stay));
-            let sheet = from_below(keyboard).bottom(px(0.));
-            let sheet = sheet.child(panels::question(question, None));
-            let sheet = sheet.child(self.choices(answers, cx));
-            div()
-                .absolute()
-                .top(px(0.))
-                .left(px(0.))
-                .size_full()
-                .child(shade(1.))
-                .child(sheet)
+            let shade = shade(come)
+                .on_click(cx.listener(|this, _, window, cx| this.sheet_back(window, cx)));
+            over(shade, panel, come)
         });
         div()
             .relative()
@@ -478,6 +490,87 @@ impl Calendar {
             .child(form)
             .children(ask)
             .into_any_element()
+    }
+
+    fn editor_question(
+        &self,
+        ask: Ask,
+        editor: &Editor,
+        panel: Div,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let words = self.words;
+        let (title, mut answers) = if ask == Ask::Span {
+            let with = |span| -> Act {
+                let (o, d) = (editor.occurrence.clone(), editor.read(cx));
+                Rc::new(move |this, window, cx| {
+                    this.store_draft(o.clone(), d.clone(), span, window, cx)
+                })
+            };
+            let one = words.pick("Только это", "This one only");
+            let following = words.pick("Это и следующие", "This and following");
+            let title = words.pick(
+                "Событие повторяется. Что изменить?",
+                "This event repeats. What should change?",
+            );
+            let answers = vec![
+                (one, INK, with(Span::One)),
+                (following, INK, with(Span::Following)),
+            ];
+            (title, answers)
+        } else {
+            let discard: Act = Rc::new(|this, window, cx| this.close(window, cx));
+            let text = words.pick("Не сохранять", "Discard changes");
+            let title = words.pick("Изменения не сохранены.", "The changes are not saved.");
+            (title, vec![(text, DANGER, discard)])
+        };
+        let stay: Act = Rc::new(|this, window, cx| this.sheet_back(window, cx));
+        answers.push((words.pick("Продолжить", "Keep editing"), SOFT, stay));
+        panel
+            .child(question(title, None))
+            .child(self.choices(answers, cx))
+    }
+
+    fn repeat_text(&self, editor: &Editor, repeat: &Repeat) -> SharedString {
+        match repeat {
+            Repeat::Never => self.words.pick("Никогда", "Never").into(),
+            Repeat::Every(freq, n) => self.words.every(*freq, *n).into(),
+            Repeat::Other(_) => {
+                let occurrence = editor.occurrence.as_ref();
+                let rule = occurrence.and_then(|o| o.event.rule.as_ref());
+                let text = rule.map(|rule| self.words.rule(rule));
+                text.unwrap_or_default().into()
+            }
+        }
+    }
+
+    fn repeat_menu(&self, editor: &Editor, cx: &mut Context<Self>) -> Div {
+        let mut repeats = vec![
+            Repeat::Never,
+            Repeat::Every(Freq::Daily, 1),
+            Repeat::Every(Freq::Weekly, 1),
+            Repeat::Every(Freq::Weekly, 2),
+            Repeat::Every(Freq::Monthly, 1),
+            Repeat::Every(Freq::Yearly, 1),
+        ];
+        // A rule made elsewhere can be gone back to.
+        if !repeats.contains(&editor.before.repeat) {
+            repeats.push(editor.before.repeat.clone());
+        }
+        let lines = repeats.into_iter().enumerate().map(|(i, repeat)| {
+            let text = self.repeat_text(editor, &repeat);
+            choice_line(("repeat", i), text, editor.draft.repeat == repeat).on_click(cx.listener(
+                move |this, _, window, cx| {
+                    this.change(cx, |editor| editor.draft.repeat = repeat.clone());
+                    this.sheet_back(window, cx);
+                },
+            ))
+        });
+        div()
+            .px(px(24.))
+            .pt(px(8.))
+            .child(heading(self.words.pick("Повтор", "Repeat")))
+            .children(lines)
     }
 
     /// The start or the end in large figures; a tap gives it the dials.

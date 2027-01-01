@@ -1,0 +1,6 @@
+[Unit]
+Description=Today on the icon of Quality Calendar
+
+[Service]
+Type=oneshot
+ExecStart=%h/.local/bin/quality-calendar --icon

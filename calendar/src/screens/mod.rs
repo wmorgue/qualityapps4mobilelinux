@@ -5,6 +5,7 @@ pub mod dates;
 pub mod day;
 pub mod editor;
 pub mod event;
+pub mod link;
 pub mod settings;
 
 use std::rc::Rc;
@@ -14,12 +15,10 @@ use gpui::{AnyElement, Context, Div, Window, div, prelude::*, px};
 
 use crate::app::Calendar;
 use crate::components::buttons::wide_button;
-use crate::components::panels::{from_below, full, shade};
+use crate::components::panels::{from_below, full, rising, shade};
 use crate::data::store::Occurrence;
 use editor::Editor;
 
-/// Seconds a panel takes to come up.
-const RISE: f32 = 0.28;
 /// The longest a question waits for the keyboard to go.
 const WAIT: Duration = Duration::from_millis(500);
 
@@ -38,7 +37,7 @@ type Act = Rc<dyn Fn(&mut Calendar, &mut Window, &mut Context<Calendar>)>;
 
 impl Calendar {
     pub fn open_sheet(&mut self, sheet: Sheet, cx: &mut Context<Self>) {
-        self.risen = (!self.still).then(Instant::now);
+        self.rise.start(self.still);
         self.sheet = Some(sheet);
         cx.notify();
     }
@@ -88,64 +87,57 @@ impl Calendar {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let come = match self.risen {
-            Some(since) => {
-                let t = (since.elapsed().as_secs_f32() / RISE).min(1.);
-                if t < 1. {
-                    window.request_animation_frame();
-                } else {
-                    self.risen = None;
-                }
-                1. - (1. - t).powi(3)
-            }
-            None => 1.,
-        };
+        let clear = self.clear_of_keyboard(keyboard, window);
+        let asks = self.link.is_some()
+            || match &self.sheet {
+                Some(Sheet::Edit(editor)) => editor.asks(),
+                Some(Sheet::Calendar(page)) => page.deleting,
+                _ => false,
+            };
+        self.question.show(asks && clear, self.still);
+        let come = self.rise.advance(window);
+        let question = self.question.advance(window);
+        // How far a question has come, if one may be there at all.
+        let asking = clear.then_some(question);
         let still = self.still;
         if let Some(Sheet::Edit(editor)) = &mut self.sheet
             && editor.settle(still)
         {
             window.request_animation_frame();
         }
-        let clear = self.clear_of_keyboard(keyboard, window);
-        let size = window.viewport_size();
-        let (width, height) = (f32::from(size.width), f32::from(size.height));
-        if let Some(Sheet::Calendar(page)) = &self.sheet {
-            // It comes from the side, over the settings it belongs to.
-            let page = self.calendar_page(page, clear, keyboard, cx);
-            let layer = div()
-                .absolute()
-                .size_full()
-                .child(full(0., height).child(self.settings_page(cx)))
-                .child(full(0., height).left(px((1. - come) * width)).child(page));
-            return Some(layer.into_any_element());
-        }
-        let (whole, content) = match self.sheet.as_ref()? {
+        let layer = div().absolute().top(px(0.)).left(px(0.)).size_full();
+        let layer = match self.sheet.as_ref()? {
+            Sheet::Calendar(page) => {
+                // It comes from the side, over the settings it belongs to.
+                let aside = (1. - come) * f32::from(window.viewport_size().width);
+                let page = self.calendar_page(page, asking, keyboard, cx);
+                layer
+                    .child(full(0.).child(self.settings_page(cx)))
+                    .child(full(aside).child(page))
+            }
             Sheet::Event {
                 occurrence,
                 deleting,
-            } => (false, self.event_sheet(occurrence, *deleting, cx)),
-            Sheet::Settings => (true, self.settings_page(cx)),
-            Sheet::Edit(editor) => (true, self.editor_sheet(editor, clear, keyboard, cx)),
-            Sheet::Calendar(_) => return None,
-        };
-        let down = (1. - come) * if whole { height } else { 320. };
-        let dim = shade(come).on_click(cx.listener(move |this, _, window, cx| {
-            if !whole {
-                this.close(window, cx);
+            } => {
+                let content = self.event_sheet(occurrence, *deleting, cx);
+                let dim =
+                    shade(come).on_click(cx.listener(|this, _, window, cx| this.close(window, cx)));
+                layer
+                    .child(dim)
+                    .child(rising(from_below(0.).child(content), come))
             }
-        }));
-        let sheet = match whole {
-            true => full(down, height),
-            false => from_below(0.).bottom(px(-down)),
+            Sheet::Settings => {
+                let page = full(0.).child(self.settings_page(cx));
+                layer.child(shade(come)).child(rising(page, come))
+            }
+            Sheet::Edit(editor) => {
+                let page = full(0.).child(self.editor_sheet(editor, asking, keyboard, cx));
+                layer.child(shade(come)).child(rising(page, come))
+            }
         };
-        Some(
-            div()
-                .absolute()
-                .size_full()
-                .child(dim)
-                .child(sheet.child(content))
-                .into_any_element(),
-        )
+        let link = self.link.as_ref().zip(asking);
+        let link = link.map(|(link, come)| self.link_panel(link, come, cx));
+        Some(layer.children(link).into_any_element())
     }
 
     /// A column of wide buttons.

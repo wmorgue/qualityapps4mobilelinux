@@ -54,6 +54,58 @@ impl Slide {
     }
 }
 
+/// Seconds one swing of the spring under a panel takes, and how soon it is
+/// calmed: at 1 it would not go past its place at all.
+const SWING: f32 = 0.42;
+const CALM: f32 = 0.8;
+/// By now what is left of it is less than a point.
+const RISE: f32 = 0.6;
+
+/// How a panel comes up, as on a spring.
+#[derive(Default)]
+pub struct Rise {
+    since: Option<Instant>,
+    up: bool,
+}
+
+impl Rise {
+    pub fn start(&mut self, at_once: bool) {
+        self.since = (!at_once).then(Instant::now);
+    }
+
+    /// Starts when something comes that was not there a frame ago.
+    pub fn show(&mut self, up: bool, at_once: bool) {
+        if up != self.up {
+            self.start(at_once || !up);
+        }
+        self.up = up;
+    }
+
+    pub fn moving(&self) -> bool {
+        self.since.is_some()
+    }
+
+    /// How far it has come: from 0 to 1, and for a moment a little more.
+    pub fn advance(&mut self, window: &Window) -> f32 {
+        let Some(since) = self.since else {
+            return 1.;
+        };
+        let t = since.elapsed().as_secs_f32();
+        if t >= RISE {
+            self.since = None;
+            return 1.;
+        }
+        window.request_animation_frame();
+        spring(t)
+    }
+}
+
+fn spring(t: f32) -> f32 {
+    let pull = std::f32::consts::TAU / SWING;
+    let (fade, turn) = (CALM * pull, pull * (1. - CALM * CALM).sqrt());
+    1. - (-fade * t).exp() * ((turn * t).cos() + fade / turn * (turn * t).sin())
+}
+
 /// Where a finger came down.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Zone {
@@ -267,4 +319,19 @@ impl Calendar {
 
 fn turned(lean: f32) -> f32 {
     if lean.abs() > 0.2 { lean.signum() } else { 0. }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_goes_a_little_too_far_and_rests_in_its_place() {
+        let way: Vec<_> = (0..=60).map(|i| spring(RISE * i as f32 / 60.)).collect();
+        assert!(way[0].abs() < 1e-3);
+        let most = way.iter().copied().fold(0., f32::max);
+        assert!((1.005..1.03).contains(&most), "{most}");
+        // On a screen 900 points tall the end is not a jump.
+        assert!((way[60] - 1.).abs() * 900. < 1., "{}", way[60]);
+    }
 }

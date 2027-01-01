@@ -24,9 +24,9 @@ use crate::device::icon;
 use crate::device::prefs::{self, Prefs};
 use crate::first_calendars;
 use crate::screens::Sheet;
-use crate::screens::settings::Link;
+use crate::screens::link::Link;
 use crate::words::Words;
-use motion::{Pan, Slide, Zone};
+use motion::{Pan, Rise, Slide, Zone};
 
 actions!(calendar, [Back, New, Today, Earlier, Later, Save]);
 
@@ -58,10 +58,12 @@ pub struct Calendar {
     pub pan: Pan,
     pub scrolls: RefCell<HashMap<i32, ScrollHandle>>,
     pub sheet: Option<Sheet>,
-    pub risen: Option<Instant>,
+    /// How the sheet comes up, and a question over it.
+    pub rise: Rise,
+    pub question: Rise,
     /// Folder names of the calendars that are switched off.
     pub hidden: HashSet<String>,
-    /// What is asked before the link in the settings opens.
+    /// The link that was tapped, until it opens or not.
     pub link: Option<Link>,
     pub trouble: Option<SharedString>,
     pub top: f32,
@@ -171,7 +173,8 @@ impl Calendar {
             pan: Pan::default(),
             scrolls: Default::default(),
             sheet: None,
-            risen: None,
+            rise: Rise::default(),
+            question: Rise::default(),
             hidden: hidden
                 .unwrap_or_default()
                 .lines()
@@ -295,7 +298,7 @@ impl Calendar {
     /// Whether something on screen still has a way to go.
     pub fn in_motion(&self) -> bool {
         let slides = [&self.strip, &self.page, &self.grid, &self.pull];
-        self.risen.is_some() || slides.iter().any(|slide| slide.moving())
+        self.rise.moving() || self.question.moving() || slides.iter().any(|slide| slide.moving())
     }
 
     fn trouble_note(&self, text: SharedString, cx: &mut Context<Self>) -> impl IntoElement + use<> {
