@@ -384,17 +384,21 @@ impl Store {
     }
 
     pub fn create(&mut self, draft: &Draft) -> io::Result<()> {
+        let mut root = Component::new("VCALENDAR");
+        root.set(Prop::new("VERSION", "2.0"));
+        root.set(Prop::new("PRODID", "-//Quality//Calendar 0.1//EN"));
+        self.add(root, Component::new("VEVENT"), draft)
+    }
+
+    /// Writes `event` with what is in `draft` to a file of its own.
+    fn add(&mut self, mut root: Component, mut event: Component, draft: &Draft) -> io::Result<()> {
         let now = Timestamp::now();
         let uid = format!(
             "{:x}-{:x}@notboring",
             now.as_nanosecond(),
             std::process::id()
         );
-        let mut event = Component::new("VEVENT");
         event.set(Prop::new("UID", &uid));
-        let mut root = Component::new("VCALENDAR");
-        root.set(Prop::new("VERSION", "2.0"));
-        root.set(Prop::new("PRODID", "-//Quality//Calendar 0.1//EN"));
         self.fill(&mut event, draft);
         root.children.push(event);
         let file = self.calendars[draft.calendar]
@@ -413,6 +417,30 @@ impl Store {
         if span == Span::Following && occurrence.is_first() {
             return self.rewrite(occurrence, draft);
         }
+        // The new event begins as a copy, with all that the editor does not
+        // show: notes, alarms, what other programs wrote.
+        let event = &occurrence.event;
+        let mut root = load(&event.file)?;
+        let own = root.children.iter().find(|c| {
+            let at = c.get("RECURRENCE-ID").and_then(read_time);
+            let same = c.name == "VEVENT" && c.text("UID") == event.uid;
+            same && at.is_some() == event.replaces.is_some()
+                && c.get("DTSTART").and_then(read_time).map(|t| t.0) == Some(event.start)
+        });
+        let Some(mut copy) = own.cloned() else {
+            return Err(io::ErrorKind::NotFound.into());
+        };
+        root.children.retain(|c| c.name != "VEVENT");
+        let was = Draft::of(occurrence);
+        let moved = was.start != draft.start || was.repeat != draft.repeat;
+        // Days taken out of the series stay out as long as it keeps its days.
+        // Days put into it stay with the old one.
+        let keep_skips = span == Span::Following && !moved;
+        copy.props.retain(|p| match p.name.as_str() {
+            "RECURRENCE-ID" | "RDATE" | "SEQUENCE" => false,
+            "EXDATE" => keep_skips,
+            _ => true,
+        });
         let mut draft = draft.clone();
         if span == Span::One {
             draft.repeat = Repeat::Never;
@@ -435,7 +463,7 @@ impl Store {
         }
         // The new event first: a failure in between leaves one too many, never
         // one too few.
-        self.create(&draft)?;
+        self.add(root, copy, &draft)?;
         self.remove(occurrence, span)
     }
 
@@ -912,6 +940,59 @@ mod tests {
                 [("Новый".to_string(), day(d).at(9, 0, 0, 0))]
             );
         }
+    }
+
+    #[test]
+    fn a_repeat_changed_alone_or_with_the_rest_keeps_what_others_wrote() {
+        let mut s = store("UTC");
+        let day = |d| date(2026, 5, d);
+        let event = "BEGIN:VEVENT\r\nUID:1\r\nSUMMARY:A\r\nDESCRIPTION:Notes\r\n\
+             X-OTHER;P=1:kept\r\nDTSTART:20260504T090000Z\r\nDTEND:20260504T100000Z\r\n\
+             RRULE:FREQ=DAILY\r\nEXDATE:20260512T090000Z\r\n\
+             BEGIN:VALARM\r\nACTION:DISPLAY\r\nTRIGGER:-PT5M\r\nEND:VALARM\r\nEND:VEVENT\r\n";
+        put(&mut s, "1.ics", event);
+        let change = |s: &mut Store, d: Date, title: &str, span| {
+            let o = s.day(day_number(d)).remove(0);
+            let mut draft = Draft::of(&o);
+            draft.title = title.into();
+            s.change(&o, &draft, span).unwrap();
+            let all = s.day(day_number(d));
+            assert_eq!(all.len(), 1);
+            assert_eq!(all[0].event.title, title);
+            assert_ne!(all[0].event.uid, "1");
+            let text = fs::read_to_string(&all[0].event.file).unwrap();
+            for kept in ["DESCRIPTION:Notes", "X-OTHER;P=1:kept", "TRIGGER:-PT5M"] {
+                assert_eq!(text.matches(kept).count(), 1, "{kept} in {text}");
+            }
+        };
+        change(&mut s, day(6), "One", Span::One);
+        assert_eq!(on(&s, day(7))[0].0, "A");
+        change(&mut s, day(8), "Rest", Span::Following);
+        assert_eq!(on(&s, day(7))[0].0, "A");
+        assert_eq!(on(&s, day(6))[0].0, "One");
+        assert_eq!(on(&s, day(13))[0].0, "Rest");
+        // A day that was deleted from the series does not come back.
+        assert!(on(&s, day(12)).is_empty());
+
+        // One that another program changed alone has notes of its own.
+        let own = "BEGIN:VEVENT\r\nUID:2\r\nDESCRIPTION:Series\r\n\
+             DTSTART:20260601T090000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nEND:VEVENT\r\n\
+             BEGIN:VEVENT\r\nUID:2\r\nRECURRENCE-ID:20260602T090000Z\r\n\
+             DESCRIPTION:Own\r\nDTSTART:20260602T110000Z\r\nEND:VEVENT\r\n";
+        fs::remove_file(s.calendars[0].path.join("1.ics")).unwrap();
+        for o in [6, 8].map(|d| s.day(day_number(day(d))).remove(0)) {
+            fs::remove_file(&o.event.file).unwrap();
+        }
+        put(&mut s, "2.ics", own);
+        let second = day_number(date(2026, 6, 2));
+        let o = s.day(second).remove(0);
+        let mut draft = Draft::of(&o);
+        draft.title = "Changed".into();
+        s.change(&o, &draft, Span::One).unwrap();
+        let all = s.day(second);
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].event.notes, "Own");
+        assert!(!all[0].repeats(), "it stands by itself now");
     }
 
     #[test]
